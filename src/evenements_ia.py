@@ -20,7 +20,7 @@ import sys
 
 import pandas as pd
 
-from commun import AUJOURDHUI, GOLD, MART, SILVER, SOURCES, ecrire, lire
+from commun import AUJOURDHUI, GOLD, MART, SILVER, SOURCES, ecrire, lire, normaliser
 from textes_ia import COMPTE_INGREDIENTS, INTERDITS, NOMBRES, interroger, nombres_autorises
 
 SORTIE = GOLD / "gld_fct_textes_evenement_ia.csv"
@@ -28,12 +28,13 @@ ECHANGES = SOURCES / "echanges/echanges_prevus.csv"
 COLONNES = ["evenement_id", "type_texte", "entree", "evenement_cible", "texte", "origine", "modele",
             "date_generation", "version_consigne", "statut_validation", "relu_par"]
 MODELE_DEFAUT = "qwen2.5:7b"
-VERSION_CONSIGNE = "e1"
+VERSION_CONSIGNE = "e2"
 FIGES = ["valide", "rejete"]
 LONGUEUR_MAX = 350          # par champ : ça doit tenir sur un écran de téléphone
 
 REGLES_COMMUNES = """Règles :
-- N'emploie que les chiffres donnés. N'en invente aucun, ne compte jamais les ingrédients.
+- N'emploie que les chiffres donnés. N'en invente aucun. Ne dis jamais combien il y a d'ingrédients ou d'allergènes.
+- N'écris rien qui ne soit pas dans le texte donné : pas de prix, de stock, de qualité, de marché ni d'« impact » s'il n'en parle pas.
 - Écris « exposition probable », jamais « non conforme », « illégal » ni « interdit ».
 - Ne promets rien, ne propose aucune solution, aucun fournisseur.
 - Phrases courtes, vouvoiement, vocabulaire du métier (étiquette, formule, parfum, brief, lancement).
@@ -42,18 +43,20 @@ REGLES_COMMUNES = """Règles :
 CONSIGNE_REFORMULATION = """Tu aides un commercial en parfumerie à comprendre un événement avant d'appeler ses clients.
 """ + REGLES_COMMUNES + """
 
+Exemple.
+Événement : Vanille : récolte en baisse à Madagascar
+Ce que le code cherche sur les étiquettes : Vanilla Planifolia Fruit Extract, Vanilla Planifolia Oil
+Chez les clients du commercial : 12 produits en exposition probable, chez 3 clients.
+Réponse :
+{{"compris": "Compris : on cherche les produits dont l'étiquette liste un extrait ou une huile de vanille.",
+  "accroche": "12 produits de vos clients listent de la vanille, chez 3 clients."}}
+
+À toi.
 Événement : {titre}
 Résumé : {resume}
-Source : {source}
 Ce que le code cherche sur les étiquettes : {ingredients}
 Chez les clients du commercial : {nb_produits} produits en exposition probable, chez {nb_clients} clients.
-
-Réponds avec ces clés :
-{{"compris": "une phrase qui commence par « Compris : » et dit quels produits on cherche",
-  "accroche": "une phrase pour l'accueil, avec le nombre de produits",
-  "ce_qui_change": "2 phrases, d'après le résumé seulement",
-  "pourquoi_maintenant": "2 phrases, sans promesse",
-  "a_verifier": "2 phrases : ce que les étiquettes ne disent pas"}}"""
+Réponse :"""
 
 CONSIGNE_CORRECTION = """Tu aides un commercial en parfumerie. Il corrige ta reformulation : tiens compte de sa remarque, sans la discuter.
 """ + REGLES_COMMUNES + """
@@ -73,6 +76,8 @@ CONSIGNE_EVENEMENT = """Un commercial en parfumerie décrit une actualité. Écr
 Ce qu'il a tapé : « {entree} »
 Ce que dit la source ({source}) : {resume}
 
+Le titre reprend les mots de l'actualité ou de la source, rien d'autre.
+
 Réponds avec ces clés :
 {{"titre": "8 mots au plus", "resume": "2 phrases, d'après la source"}}"""
 
@@ -80,9 +85,11 @@ CONSIGNE_PRECISION = """Un commercial en parfumerie vient de saisir une actualit
 pose-lui UNE question courte pour préciser la recherche. Il répondra par un de ces choix : {reponses}.
 """ + REGLES_COMMUNES + """
 
-Actualité : « {entree} »
+Exemple. Actualité : « La récolte de vanille Bourbon a baissé. » Choix : Seulement la vanille Bourbon / Toute la vanille
+Réponse : {{"question": "Faut-il chercher seulement la vanille Bourbon, ou toute la vanille ?"}}
 
-Réponds avec cette clé : {{"question": "une question d'une ligne, qui finit par « ? »"}}"""
+À toi. Actualité : « {entree} »
+Réponse :"""
 
 
 def normaliser_entree(texte):
@@ -98,7 +105,8 @@ def ingredients_cherches(evenement_id, regles, produits, nb=8):
     for motif in motifs:
         for liste in produits["ingredients"].str.lower():
             for m in re.finditer(motif, liste):
-                nom = re.sub(r"\s*\([^)]*\)", "", m.group(0)).strip().title()
+                nom = re.split(r"\*|\s-\s|/", m.group(0))[0]          # « … Water* - Aqua/Water » : une étiquette, deux noms
+                nom = re.sub(r"\s*\([^)]*\)", "", nom).strip().title()
                 vus[nom] = vus.get(nom, 0) + 1
     return [n for n, _ in sorted(vus.items(), key=lambda x: -x[1])[:nb]]
 
@@ -124,6 +132,40 @@ def controler_champs(textes, autorises, cles):
     return ""
 
 
+def mots(texte):
+    return {normaliser(m)[:5] for m in re.findall(r"[A-Za-zÀ-ÿ]{6,}", str(texte))}
+
+
+def controler_titre(titre, source):
+    """Le titre d'une fiche ne prend que des mots de l'actualité ou de la source."""
+    connus = mots(source)
+    ajoutes = [m for m in re.findall(r"[A-Za-zÀ-ÿ]{6,}", str(titre)) if normaliser(m)[:5] not in connus]
+    return f"titre : mots absents de la source ({', '.join(ajoutes)})" if ajoutes else ""
+
+
+def controler_question(question, libelles):
+    q = str(question).strip()
+    if q.count("?") != 1 or not q.endswith("?"):
+        return "question : il faut une seule question, qui finit par « ? »"
+    if not mots(q) & mots(" ".join(libelles)):
+        return "question : elle ne reprend pas les choix proposés"
+    return ""
+
+
+def demander(consigne, modele, controle):
+    """Un essai, puis un second en donnant au modèle le motif du refus. Rend (réponse, motif)."""
+    r = interroger(consigne, modele)
+    motif = controle(r)
+    if motif:
+        r = interroger(consigne + f"\n\nTa première réponse a été refusée ({motif}). Corrige-la.", modele)
+        motif = controle(r)
+    return r, motif
+
+
+def date_fr(texte):
+    return f"{texte[8:10]}/{texte[5:7]}/{texte[:4]}" if len(str(texte)) == 10 else str(texte)
+
+
 def ligne(evenement_id, type_texte, texte, modele, entree="", cible=""):
     return {"evenement_id": evenement_id, "type_texte": type_texte, "entree": normaliser_entree(entree) if entree else "",
             "evenement_cible": cible, "texte": json.dumps(texte, ensure_ascii=False), "origine": "llm", "modele": modele,
@@ -136,13 +178,17 @@ def existant():
     return lire(SORTIE).reindex(columns=COLONNES, fill_value="")
 
 
-def generer(modele):
+def generer(modele, rejouer=False, refaire_anciens=False):
     evenements = lire(GOLD / "gld_dim_evenements.csv").set_index("evenement_id")
     regles = lire(SILVER / "evenements/slv_ref_regles_detection.csv")
     produits = lire(SILVER / "produits/slv_msd_produits_sites_marques.csv")
     appels = lire(MART / "mrt_liste_appels.csv")
     echanges = lire(ECHANGES)
     deja = existant()
+    if refaire_anciens:   # nouvelle consigne : on refait ce qui a été écrit avec une ancienne, même relu
+        deja = deja[deja["version_consigne"] == VERSION_CONSIGNE]
+    if rejouer:           # on refait les textes laissés « pour plus tard »
+        deja = deja[deja["statut_validation"] != "a_relire"]
     figes = {(r.evenement_id, r.type_texte, r.entree) for r in deja.itertuples() if r.statut_validation in FIGES}
     a_relire = {(r.evenement_id, r.type_texte, r.entree) for r in deja.itertuples() if r.statut_validation == "a_relire"}
     lignes, rejets = [], []
@@ -157,15 +203,26 @@ def generer(modele):
         ingredients = ingredients_cherches(evt_id, regles, produits)
         nb_produits, nb_clients = chez_les_clients(evt_id, appels)
         bloc = f"{e['titre']} {e['resume']} {e['source_nom']} {nb_produits} {nb_clients}"
-        r = interroger(CONSIGNE_REFORMULATION.format(titre=e["titre"], resume=e["resume"], source=e["source_nom"],
-                                                     ingredients=", ".join(ingredients), nb_produits=nb_produits,
-                                                     nb_clients=nb_clients), modele)
-        cles = ["compris", "accroche", "ce_qui_change", "pourquoi_maintenant", "a_verifier"]
-        motif = controler_champs(r, nombres_autorises(bloc), cles)
+        cles = ["compris", "accroche"]
+        r, motif = demander(CONSIGNE_REFORMULATION.format(titre=e["titre"], resume=e["resume"],
+                                                          ingredients=", ".join(ingredients), nb_produits=nb_produits,
+                                                          nb_clients=nb_clients), modele,
+                            lambda r: controler_champs(r, nombres_autorises(bloc), cles)
+                            or ("" if str(r.get("compris", "")).startswith("Compris") else "compris : doit commencer par « Compris : »"))
         if motif:
             rejets.append(f"{evt_id} reformulation : {motif}")
             continue
-        texte = {c: str(r[c]).strip() for c in cles} | {"ingredients": ingredients}
+        # le reste est écrit par le code, à partir de la source : le modèle y inventait des prix et des stocks
+        echeance = f" Échéance : {date_fr(e['date_echeance'])}." if e["date_echeance"] else ""
+        texte = {c: str(r[c]).strip() for c in cles} | {
+            "ce_qui_change": e["resume"],
+            "pourquoi_maintenant": f"{e['source_nom']}, publié le {date_fr(e['date_publication'])}.{echeance} "
+                                   f"Chez vos clients : {nb_produits} produits en exposition probable.",
+            "a_verifier": ("Les étiquettes ne donnent pas la concentration de chaque allergène : à confirmer avec le client."
+                           if e["type"] == "reglementation" else
+                           "Les étiquettes ne disent ni l'origine de la matière première, ni sa part dans la formule : "
+                           "à confirmer avec le client."),
+            "ingredients": ingredients}
         lignes.append(ligne(evt_id, "reformulation", texte, modele))
         print(f"{evt_id} reformulation : gardée")
 
@@ -184,20 +241,23 @@ def generer(modele):
             refs = [l["texte"] for l in lignes if l["evenement_id"] == x["evenement_id"] and l["type_texte"] == "reformulation"]
             refs += list(deja.loc[(deja["evenement_id"] == x["evenement_id"]) & (deja["type_texte"] == "reformulation"), "texte"])
             compris = json.loads(refs[0])["compris"] if refs else e["perimetre"]
-            r = interroger(CONSIGNE_CORRECTION.format(compris=compris, entree=x["entree"], ingredients=", ".join(ingredients),
-                                                      nb_produits=nb_produits, nb_clients=nb_clients, nb_avant=nb_avant), modele)
             cles, autorises = ["compris", "ce_qui_change"], nombres_autorises(f"{nb_produits} {nb_clients} {nb_avant}")
+            r, motif = demander(CONSIGNE_CORRECTION.format(compris=compris, entree=x["entree"], ingredients=", ".join(ingredients),
+                                                           nb_produits=nb_produits, nb_clients=nb_clients, nb_avant=nb_avant),
+                                modele, lambda r: controler_champs(r, autorises, cles))
         elif x["type_texte"] == "evenement":
-            r = interroger(CONSIGNE_EVENEMENT.format(entree=x["entree"], source=e["source_nom"], resume=e["resume"]), modele)
             cles, autorises = ["titre", "resume"], nombres_autorises(f"{x['entree']} {e['resume']}")
+            source = f"{x['entree']} {e['titre']} {e['resume']}"
+            r, motif = demander(CONSIGNE_EVENEMENT.format(entree=x["entree"], source=e["source_nom"], resume=e["resume"]), modele,
+                                lambda r: controler_champs(r, autorises, cles) or controler_titre(r.get("titre", ""), source))
         elif x["type_texte"] == "question_precision":
             libelles = [rep.split(">")[0] for rep in x["reponses"].split("|")]
-            r = interroger(CONSIGNE_PRECISION.format(entree=x["entree"], reponses=" / ".join(libelles)), modele)
             cles, autorises = ["question"], nombres_autorises(x["entree"])
+            r, motif = demander(CONSIGNE_PRECISION.format(entree=x["entree"], reponses=" / ".join(libelles)), modele,
+                                lambda r: controler_champs(r, autorises, cles) or controler_question(r.get("question", ""), libelles))
         else:
             rejets.append(f"{cle} : type inconnu")
             continue
-        motif = controler_champs(r, autorises, cles)
         if motif:
             rejets.append(f"{x['evenement_id']} {x['type_texte']} : {motif}")
             continue
@@ -235,6 +295,7 @@ def relire():
         if reponse in ("o", "n"):
             textes.loc[i, "statut_validation"] = "valide" if reponse == "o" else "rejete"
             textes.loc[i, "relu_par"] = initiales
+            ecrire(textes[COLONNES], SORTIE)   # enregistré tout de suite : on peut s'arrêter et reprendre
     ecrire(textes[COLONNES], SORTIE)
     print(f"\nEn tout : {int((textes['statut_validation'] == 'valide').sum())} valides, "
           f"{int((textes['statut_validation'] == 'a_relire').sum())} encore à relire.")
@@ -245,8 +306,11 @@ def main(argv=None):
     options = argparse.ArgumentParser(description="Textes d'événement écrits par le LLM local")
     options.add_argument("--modele", default=MODELE_DEFAUT)
     options.add_argument("--relire", action="store_true", help="relire les textes « a_relire »")
+    options.add_argument("--rejouer", action="store_true", help="refaire les textes laissés « pour plus tard » (a_relire)")
+    options.add_argument("--refaire-anciens", action="store_true",
+                         help="refaire les textes écrits avec une ancienne consigne, même relus")
     args = options.parse_args(argv)
-    return relire() if args.relire else generer(args.modele)
+    return relire() if args.relire else generer(args.modele, args.rejouer, args.refaire_anciens)
 
 
 if __name__ == "__main__":

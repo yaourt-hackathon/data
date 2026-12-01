@@ -109,6 +109,8 @@ Ajouts de la v0.6.0 :
 ollama pull qwen2.5:7b                  # une seule fois (llama3.2:3b en secours : --modele llama3.2:3b)
 python src/textes_ia.py --limite 2      # essayer sur deux comptes
 python src/textes_ia.py                 # tout ce qui manque
+python src/textes_ia.py --refaire-anciens   # nouvelle consigne : refait aussi les textes déjà relus
+python src/textes_ia.py --relire --rang-max 2   # relecture : o = valide, n = rejete ; les 2 premiers clients d'abord
 python src/evenements_ia.py             # reformulations et échanges prévus (data/00_sources/echanges/)
 python src/evenements_ia.py --relire    # relecture : o = valide, n = rejete
 ```

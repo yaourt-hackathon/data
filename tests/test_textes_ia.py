@@ -100,3 +100,25 @@ def test_le_bloc_de_faits_donne_la_relation_et_la_source():
     bloc = textes_ia.faits(APPEL, produits, EVENEMENT, compte)
     assert "dernier échange le 21/10/2026 (brief visage)" in bloc
     assert "Produits à citer : Huile Lavande (lavande, citron) ; Savon doux (citron)" in bloc
+
+
+def test_la_relecture_enregistre_chaque_reponse(tmp_path, monkeypatch):
+    sortie = tmp_path / "textes.csv"
+    monkeypatch.setattr(textes_ia, "SORTIE", sortie)
+    appels = pd.DataFrame({"evenement_id": ["EVT-001", "EVT-001"], "compte_id": ["CPT-001", "CPT-002"],
+                           "nom_compte": ["Florame", "Cattier"], "statut": ["client", "prospect"],
+                           "groupe_appel": ["clients", "prospects"], "rang": ["1", "1"], "nb_probable": ["5", "2"],
+                           "nb_produits_analyses": ["6", "3"], "nb_possible": ["0", "0"]})
+    lire = textes_ia.lire
+    monkeypatch.setattr(textes_ia, "lire", lambda chemin: appels if "liste_appels" in str(chemin) else lire(chemin))
+    lignes = [{"evenement_id": "EVT-001", "compte_id": c, "type_texte": t, "texte": x, "origine": "llm", "modele": "qwen2.5:7b",
+               "date_generation": "2026-12-01", "statut_validation": "a_relire", "relu_par": "", "version_consigne": "v3"}
+              for c, t, x in [("CPT-001", "fait", "Un fait."), ("CPT-001", "relances", '["A ?", "B ?"]'),
+                              ("CPT-002", "fait", "Un autre fait.")]]
+    pd.DataFrame(lignes, columns=textes_ia.COLONNES).to_csv(sortie, index=False)
+    reponses = iter(["JM", "o", "n"])
+    monkeypatch.setattr("builtins.input", lambda _: next(reponses))
+    textes_ia.relire(rang_max=2)    # le prospect n'est pas proposé
+    relu = pd.read_csv(sortie, dtype=str).fillna("")
+    assert relu["statut_validation"].tolist() == ["valide", "rejete", "a_relire"]
+    assert relu["relu_par"].tolist()[:2] == ["JM", "JM"]

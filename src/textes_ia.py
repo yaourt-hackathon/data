@@ -223,6 +223,50 @@ def existant():
     return lire(SORTIE).reindex(columns=COLONNES, fill_value="")
 
 
+def relire(rang_max=0):
+    """Relecture dans le terminal : o = valide, n = rejete, Entrée = plus tard, q = quitter.
+    Chaque réponse est enregistrée tout de suite : on peut s'arrêter et reprendre."""
+    textes = existant()
+    appels = lire(MART / "mrt_liste_appels.csv").set_index(["evenement_id", "compte_id"])
+    a_voir = []
+    for i, r in textes[textes["statut_validation"] == "a_relire"].iterrows():
+        cle = (r["evenement_id"], r["compte_id"])
+        if cle not in appels.index:
+            continue
+        a = appels.loc[cle]
+        if rang_max and not (a["groupe_appel"] == "clients" and int(a["rang"]) <= rang_max):
+            continue
+        a_voir.append((r["evenement_id"], a["groupe_appel"], int(a["rang"]), TYPES.index(r["type_texte"]), i))
+    if not a_voir:
+        print("Rien à relire" + (f" parmi les clients de rang {rang_max} ou moins." if rang_max else "."))
+        return 0
+    initiales = input("Tes initiales : ").strip() or "?"
+    precedent = None
+    for numero, (_, _, _, _, i) in enumerate(sorted(a_voir), start=1):
+        r = textes.loc[i]
+        cle = (r["evenement_id"], r["compte_id"])
+        if cle != precedent:
+            a = appels.loc[cle]
+            print("\n" + "═" * 78)
+            print(f"{cle[0]} · {a['nom_compte']} ({a['statut']}, rang {a['rang']}) : "
+                  f"{a['nb_probable']} probables sur {a['nb_produits_analyses']} analysés, {a['nb_possible']} possibles")
+            precedent = cle
+        texte = r["texte"]
+        if r["type_texte"] == "relances":
+            texte = "\n    ".join(json.loads(texte))
+        print(f"\n{numero}/{len(a_voir)}  {r['type_texte']} :\n    {texte}")
+        reponse = input("o / n / Entrée / q > ").strip().lower()
+        if reponse == "q":
+            break
+        if reponse in ("o", "n"):
+            textes.loc[i, "statut_validation"] = "valide" if reponse == "o" else "rejete"
+            textes.loc[i, "relu_par"] = initiales
+            ecrire(textes[COLONNES], SORTIE)
+    print(f"\nEn tout : {int((textes['statut_validation'] == 'valide').sum())} valides, "
+          f"{int((textes['statut_validation'] == 'a_relire').sum())} encore à relire.")
+    return 0
+
+
 def main(argv=None):
     options = argparse.ArgumentParser(description="Textes du LLM local pour la liste d'appels")
     options.add_argument("--modele", default=MODELE_DEFAUT)
@@ -232,7 +276,14 @@ def main(argv=None):
                          help="refaire aussi les textes « rejete » (un texte « valide » n'est jamais réécrit)")
     options.add_argument("--arguments", action="store_true",
                          help="générer aussi les arguments (par défaut non : le modèle y invente des promesses)")
+    options.add_argument("--refaire-anciens", action="store_true",
+                         help="refaire les textes écrits avec une ancienne consigne, même ceux déjà relus")
+    options.add_argument("--relire", action="store_true", help="relire dans le terminal : o = valide, n = rejete, q = quitter")
+    options.add_argument("--rang-max", type=int, default=0,
+                         help="avec --relire : seulement les clients de ce rang ou mieux (2 = les textes de la démo d'abord)")
     args = options.parse_args(argv)
+    if args.relire:
+        return relire(args.rang_max)
 
     appels = lire(MART / "mrt_liste_appels.csv")
     impact = lire(GOLD / "gld_fct_impact_produit.csv")
@@ -253,6 +304,11 @@ def main(argv=None):
     # on ne retire que ce qu'on va refaire : les « a_relire » avec --rejouer, les « rejete » avec --refaire-rejetes
     a_retirer = (["a_relire"] if args.rejouer else []) + (["rejete"] if args.refaire_rejetes else [])
     garder = deja[~deja["statut_validation"].isin(a_retirer)]
+    if args.refaire_anciens:
+        # nouvelle consigne : les textes écrits avec une ancienne consigne sont refaits, même relus
+        anciens = deja["version_consigne"] != VERSION_CONSIGNE
+        figees -= {(r.evenement_id, r.compte_id, r.type_texte) for r in deja[anciens].itertuples()}
+        garder = garder[garder["version_consigne"] == VERSION_CONSIGNE]
     types = TYPES if args.arguments else PAR_DEFAUT
 
     faits_decides = {(r.evenement_id, r.compte_id): r.texte for r in deja.itertuples()

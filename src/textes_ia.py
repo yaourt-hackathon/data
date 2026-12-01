@@ -34,12 +34,13 @@ FIGES = ["valide", "rejete"]          # décidés par une personne : on n'y touc
 
 OLLAMA = "http://127.0.0.1:11434/api/generate"
 MODELE_DEFAUT = "llama3.2:3b"
-VERSION_CONSIGNE = "v1"              # à changer dès qu'on touche à CONSIGNE : on saura quoi régénérer
+VERSION_CONSIGNE = "v2"              # à changer dès qu'on touche à CONSIGNE : on saura quoi régénérer
 TEMPERATURE = 0.1                     # on veut la même phrase à chaque fois, pas de la créativité
 LONGUEUR_MAX = 400
 # Vocabulaire que le modèle ne doit jamais employer : aucune de ces notions n'est dans les faits.
 INTERDITS = re.compile(r"non[ -]conform|ill[ée]gal|interdit|sanction|amende|rappel produit|retrait du march", re.I)
 OBLIGATIONS = re.compile(r"\b(doit|doive|devez|devra|obligatoire|obligation|exigence|impose|recommand|conseill|nous vous aid)", re.I)
+COMPTE_INGREDIENTS = re.compile(r"\b\d+\s+(ingr[ée]dients?|allerg[èe]nes?)", re.I)
 DUREES = re.compile(r"\b\d+\s*(an|ans|mois|semaine|semaines|jour|jours)\b", re.I)
 NOMBRES = re.compile(r"\d+(?:[.,]\d+)?")
 
@@ -48,6 +49,8 @@ CONSIGNE = """Tu aides un commercial à préparer un appel. Tu reformules des fa
 Règles :
 - N'emploie que les chiffres et les ingrédients de la liste de faits. N'en invente aucun.
 - Le « fait » doit citer le nombre de produits en exposition probable et le nombre de produits analysés.
+- Ne compte jamais les ingrédients : cite-les par leur nom, sans nombre devant.
+- Les ingrédients visés concernent les produits en exposition probable, jamais ceux en exposition possible.
 - N'écris jamais qu'une entreprise doit faire quelque chose, et n'invente aucun délai.
 - Écris « exposition probable », jamais « non conforme », « illégal » ni « interdit ».
 - Réponds en français, en JSON, sans rien autour.
@@ -113,6 +116,8 @@ def controler(texte, autorises, type_texte="fait", obligatoires=(), hors_faits=(
         return "invente une obligation"
     if DUREES.search(texte):
         return "invente un délai"
+    if COMPTE_INGREDIENTS.search(texte):
+        return "invente un nombre d'ingrédients"
     inventes = sorted(set(NOMBRES.findall(texte.replace("\u202f", " "))) - set(autorises))
     if inventes:
         return f"chiffre absent des faits : {', '.join(inventes)}"

@@ -86,7 +86,7 @@ Les colonnes attendues sont décrites dans ce README et dans `docs/contrat_api_v
 `docs/contrat_api_v0.4.md` : les routes, les champs et ce qu'ils veulent dire côté application.
 `docs/benchmark_llm.pdf` : la comparaison des modèles locaux (la version qui fait foi est à la racine du fork `example-rag`).
 
-## API (v0.5.0)
+## API (v0.6.0)
 
 `/health`, `/marques`, `/exposition?marque=` (inchangées), `/evenements`, `/evenements/{evenement_id}/appels`,
 `/comptes/{compte_id}`. On ajoute, on ne renomme ni ne retire rien : l'application génère son client à partir de `/openapi.json`.
@@ -94,16 +94,30 @@ Les colonnes attendues sont décrites dans ce README et dans `docs/contrat_api_v
 L'API affiche les textes du LLM marqués `valide` dans `data/03_gold/gld_fct_textes_ia.csv`,
 et garde le gabarit écrit par le code pour les autres (champ `origine_textes`).
 
+Ajouts de la v0.6.0 :
+- `relances` (2 questions) et `pourquoi_client` dans chaque appel et dans la fiche compte (vides tant que rien n'est relu) ;
+- `potentiel` et `objet_dernier_contact` dans la fiche compte ;
+- `a_l_accueil` dans chaque événement : faux pour un événement qu'on n'ouvre qu'en répondant (Corriger, question de précision) ;
+- `/evenements/{evenement_id}/textes` : la reformulation « Compris : … » et les phrases prévues sur cet événement ;
+- `/echanges?evenement_id=&type_texte=&entree=` : la réponse à une phrase prévue (`correction`, `evenement`,
+  `question_precision`). Majuscules, espaces et point final ne comptent pas. Une phrase non prévue renvoie 404
+  avec la liste des phrases prévues. Rien n'est généré pendant la démo : tout est écrit à l'avance et relu.
+
 ## Textes du LLM local
 
 ```bash
-ollama pull llama3.2:3b                 # une seule fois
+ollama pull qwen2.5:7b                  # une seule fois (llama3.2:3b en secours : --modele llama3.2:3b)
 python src/textes_ia.py --limite 2      # essayer sur deux comptes
 python src/textes_ia.py                 # tout ce qui manque
+python src/evenements_ia.py             # reformulations et échanges prévus (data/00_sources/echanges/)
+python src/evenements_ia.py --relire    # relecture : o = valide, n = rejete
 ```
 
+Pour un client, `textes_ia.py` écrit le fait, la question, 2 relances et « pourquoi ce client » ;
+pour un prospect, le fait et la question (l'app ne montre que les clients).
+
 Le LLM reçoit des faits déjà calculés et les met en phrases. Chaque texte passe trois contrôles :
-aucun chiffre absent des faits, pas de « non conforme », « illégal » ni « interdit », moins de 400 caractères.
+aucun chiffre absent des faits, pas de « non conforme », « illégal » ni « interdit », moins de 450 caractères ; les relances doivent être 2 questions.
 Un texte refusé n'est pas enregistré : le gabarit reste.
 
 Ce script n'est pas dans `pipeline.py` : le LLM tourne en local, par lot, quand on le décide.

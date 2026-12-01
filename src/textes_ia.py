@@ -187,7 +187,9 @@ def main(argv=None):
     # une question validée ne doit pas empêcher d'écrire le fait qui manque
     figees = {(r.evenement_id, r.compte_id, r.type_texte) for r in deja.itertuples() if r.statut_validation in figes}
     a_relire = {(r.evenement_id, r.compte_id, r.type_texte) for r in deja.itertuples() if r.statut_validation == "a_relire"}
-    garder = deja[deja["statut_validation"].isin(figes)] if (args.rejouer or args.refaire_rejetes) else deja
+    # on ne retire que ce qu'on va refaire : les « a_relire » avec --rejouer, les « rejete » avec --refaire-rejetes
+    a_retirer = (["a_relire"] if args.rejouer else []) + (["rejete"] if args.refaire_rejetes else [])
+    garder = deja[~deja["statut_validation"].isin(a_retirer)]
     types = TYPES if args.arguments else PAR_DEFAUT
 
     faits_decides = {(r.evenement_id, r.compte_id): r.texte for r in deja.itertuples()

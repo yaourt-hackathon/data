@@ -116,6 +116,8 @@ class Appel(BaseModel):
     question: str = Field(..., description="La question à poser")
     arguments: str = Field("", description="Arguments rédigés par le LLM local et relus. Vide tant qu'aucun n'est validé")
     origine_textes: Literal["gabarit", "llm_valide"] = Field(..., description="Origine du champ « fait ». gabarit : écrit par le code. llm_valide : écrit par le LLM local et relu par une personne. La question peut avoir une autre origine")
+    modele_textes: str = Field("", description="Modèle qui a écrit le fait. Vide si gabarit", examples=["llama3.2:3b"])
+    date_textes: str = Field("", description="Date où le fait a été écrit par le modèle. Vide si gabarit", examples=["2026-12-01"])
     nb_produits_analyses: int
     nb_probable: int
     nb_possible: int
@@ -156,6 +158,8 @@ class EvenementCompte(BaseModel):
     nb_possible: int = Field(0, description="Produits du compte en exposition possible pour cet événement")
     confiance: Confiance = Field("faible", description="faible sous 10 produits analysés, bonne à partir de 20")
     origine_textes: Literal["gabarit", "llm_valide"] = Field("gabarit", description="Origine du champ « fait »")
+    modele_textes: str = Field("", description="Modèle qui a écrit le fait. Vide si gabarit")
+    date_textes: str = Field("", description="Date où le fait a été écrit par le modèle. Vide si gabarit")
     fait: str
     question: str
     produits: list[ProduitTouche]
@@ -186,7 +190,7 @@ app = FastAPI(
                 "le CRM des commerciaux, et d'un export d'ERP, sans décrire aucune relation réelle. "
                 "Données réelles Open Beauty Facts. Liste d'allergènes provisoire, à vérifier sur EUR-Lex. "
                 "On parle d'« exposition probable », jamais de « non-conformité ».",
-    version="0.4.0",
+    version="0.5.0",
 )
 
 SOURCE = {"reglement": "UE 2023/1545", "catalogue": "Open Beauty Facts (ODbL)",
@@ -259,12 +263,12 @@ def evenement_json(e, appels):
 
 
 def textes_valides():
-    """Textes du LLM relus par une personne : {(evenement, compte, type): texte}. Vide tant que le fichier n'existe pas."""
+    """Textes du LLM relus par une personne : {(evenement, compte, type): ligne}. Vide tant que le fichier n'existe pas."""
     if not TEXTES_IA.exists():
         return {}
     t = pd.read_csv(TEXTES_IA, dtype=str).fillna("")
     t = t[t["statut_validation"] == "valide"]
-    return {(r["evenement_id"], r["compte_id"], r["type_texte"]): r["texte"] for _, r in t.iterrows()}
+    return {(r["evenement_id"], r["compte_id"], r["type_texte"]): r for _, r in t.iterrows()}
 
 
 def a_jour(texte, a):
@@ -279,14 +283,18 @@ def a_jour(texte, a):
 
 def appel_json(a, textes):
     cle = (a["evenement_id"], a["compte_id"])
-    fait, question = textes.get(cle + ("fait",)), textes.get(cle + ("question",))
+    texte = lambda t: textes[cle + (t,)]["texte"] if cle + (t,) in textes else None
+    fait, question = texte("fait"), texte("question")
     if fait and not a_jour(fait, a):
         fait = None   # périmé : on retombe sur le gabarit, qui est recalculé
+    ligne_fait = textes.get(cle + ("fait",)) if fait else None
     return {"rang": int(a["rang"]), "compte_id": a["compte_id"], "nom_compte": a["nom_compte"], "statut": a["statut"],
             "score": int(a["score"]), "raison_classement": a["raison_classement"],
             "fait": fait or a["fait"], "question": question or a["question"],
-            "arguments": textes.get(cle + ("arguments",), ""),
+            "arguments": texte("arguments") or "",
             "origine_textes": "llm_valide" if fait else "gabarit",
+            "modele_textes": ligne_fait["modele"] if fait else "",
+            "date_textes": ligne_fait["date_generation"] if fait else "",
             "nb_produits_analyses": int(a["nb_produits_analyses"]), "nb_probable": int(a["nb_probable"]),
             "nb_possible": int(a["nb_possible"]), "part_probable": float(a["part_probable"]), "confiance": a["confiance"]}
 
@@ -339,6 +347,7 @@ def compte(compte_id: str):
                       "date_echeance": e.get("date_echeance", ""), "rang": j["rang"], "score": j["score"],
                       "nb_probable": j["nb_probable"], "nb_possible": j["nb_possible"],
                       "confiance": j["confiance"], "origine_textes": j["origine_textes"],
+                      "modele_textes": j["modele_textes"], "date_textes": j["date_textes"],
                       "fait": j["fait"], "question": j["question"],
                       "produits": [{"code_barre": p["code"], "marque": p["marque"], "nom": p["nom"], "niveau": p["niveau"],
                                     "elements_directs": liste(p["elements_directs"]),

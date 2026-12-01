@@ -86,7 +86,7 @@ Les colonnes attendues sont décrites dans ce README et dans `docs/contrat_api_v
 `docs/contrat_api_v0.4.md` : les routes, les champs et ce qu'ils veulent dire côté application.
 `docs/benchmark_llm.pdf` : la comparaison des modèles locaux (la version qui fait foi est à la racine du fork `example-rag`).
 
-## API (v0.4.0)
+## API (v0.5.0)
 
 `/health`, `/marques`, `/exposition?marque=` (inchangées), `/evenements`, `/evenements/{evenement_id}/appels`,
 `/comptes/{compte_id}`. On ajoute, on ne renomme ni ne retire rien : l'application génère son client à partir de `/openapi.json`.

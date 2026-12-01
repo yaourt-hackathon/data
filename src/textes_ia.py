@@ -27,13 +27,14 @@ from commun import AUJOURDHUI, GOLD, MART, SILVER, ecrire, lire, normaliser
 
 SORTIE = GOLD / "gld_fct_textes_ia.csv"
 COLONNES = ["evenement_id", "compte_id", "type_texte", "texte", "origine", "modele",
-            "date_generation", "statut_validation", "relu_par"]
+            "date_generation", "statut_validation", "relu_par", "version_consigne"]
 TYPES = ["fait", "question", "arguments"]
 PAR_DEFAUT = ["fait", "question"]   # les arguments sont une promesse commerciale : au commercial de les écrire
 FIGES = ["valide", "rejete"]          # décidés par une personne : on n'y touche plus
 
 OLLAMA = "http://127.0.0.1:11434/api/generate"
 MODELE_DEFAUT = "llama3.2:3b"
+VERSION_CONSIGNE = "v1"              # à changer dès qu'on touche à CONSIGNE : on saura quoi régénérer
 TEMPERATURE = 0.1                     # on veut la même phrase à chaque fois, pas de la créativité
 LONGUEUR_MAX = 400
 # Vocabulaire que le modèle ne doit jamais employer : aucune de ces notions n'est dans les faits.
@@ -157,7 +158,7 @@ def reponse_en_textes(reponse):
 def existant():
     if not SORTIE.exists():
         return pd.DataFrame(columns=COLONNES)
-    return lire(SORTIE)[COLONNES]
+    return lire(SORTIE).reindex(columns=COLONNES, fill_value="")
 
 
 def main(argv=None):
@@ -165,6 +166,8 @@ def main(argv=None):
     options.add_argument("--modele", default=MODELE_DEFAUT)
     options.add_argument("--limite", type=int, default=0, help="n'traiter que les N premières lignes d'appel")
     options.add_argument("--rejouer", action="store_true", help="refaire aussi les textes « a_relire »")
+    options.add_argument("--refaire-rejetes", action="store_true",
+                         help="refaire aussi les textes « rejete » (un texte « valide » n'est jamais réécrit)")
     options.add_argument("--arguments", action="store_true",
                          help="générer aussi les arguments (par défaut non : le modèle y invente des promesses)")
     args = options.parse_args(argv)
@@ -179,12 +182,16 @@ def main(argv=None):
         appels = appels.head(args.limite)
 
     deja = existant()
-    figees = {(r.evenement_id, r.compte_id) for r in deja.itertuples() if r.statut_validation in FIGES}
-    a_relire = {(r.evenement_id, r.compte_id) for r in deja.itertuples() if r.statut_validation == "a_relire"}
-    garder = deja[deja["statut_validation"].isin(FIGES)] if args.rejouer else deja
+    figes = ["valide"] if args.refaire_rejetes else FIGES
+    # on fige chaque texte relu, pas tout le couple événement + compte :
+    # une question validée ne doit pas empêcher d'écrire le fait qui manque
+    figees = {(r.evenement_id, r.compte_id, r.type_texte) for r in deja.itertuples() if r.statut_validation in figes}
+    a_relire = {(r.evenement_id, r.compte_id, r.type_texte) for r in deja.itertuples() if r.statut_validation == "a_relire"}
+    garder = deja[deja["statut_validation"].isin(figes)] if (args.rejouer or args.refaire_rejetes) else deja
+    types = TYPES if args.arguments else PAR_DEFAUT
 
     faits_decides = {(r.evenement_id, r.compte_id): r.texte for r in deja.itertuples()
-                     if r.type_texte == "fait" and r.statut_validation in FIGES}
+                     if r.type_texte == "fait" and r.statut_validation == "valide"}
 
     lignes, rejets = [], []
     for appel in appels.to_dict("records"):
@@ -195,8 +202,11 @@ def main(argv=None):
         if perime:
             print(f"  {cle[0]} {cle[1]} : texte périmé, régénéré (les chiffres ont changé)")
             garder = garder[~((garder["evenement_id"] == cle[0]) & (garder["compte_id"] == cle[1]))]
-        elif cle in figees or (cle in a_relire and not args.rejouer):
-            continue
+            a_faire = types
+        else:
+            a_faire = [t for t in types if cle + (t,) not in figees and (args.rejouer or cle + (t,) not in a_relire)]
+            if not a_faire:
+                continue
         produits = impact[(impact["evenement_id"] == cle[0]) & impact["marque"].isin(marques.get(cle[1], []))
                           & (impact["niveau"] == "probable")]
         bloc = faits(appel, produits, evenements.loc[cle[0]])
@@ -204,15 +214,16 @@ def main(argv=None):
         hors_faits = vocabulaire_hors_faits(bloc, tous_ingredients)
         obligatoires = [str(appel["nb_probable"]), str(appel["nb_produits_analyses"])]
         textes = reponse_en_textes(interroger(CONSIGNE.format(faits=bloc), args.modele))
-        for type_texte in (TYPES if args.arguments else PAR_DEFAUT):
+        for type_texte in a_faire:
             motif = controler(textes[type_texte], autorises, type_texte, obligatoires, hors_faits)
             if motif:
                 rejets.append(f"{cle[0]} {cle[1]} {type_texte} : {motif}")
                 continue
             lignes.append({"evenement_id": cle[0], "compte_id": cle[1], "type_texte": type_texte,
                            "texte": textes[type_texte], "origine": "llm", "modele": args.modele,
-                           "date_generation": AUJOURDHUI, "statut_validation": "a_relire", "relu_par": ""})
-        print(f"{cle[0]} {cle[1]} {appel['nom_compte']} : {len([l for l in lignes if (l['evenement_id'], l['compte_id']) == cle])}/{len(TYPES if args.arguments else PAR_DEFAUT)} textes gardés")
+                           "date_generation": AUJOURDHUI, "statut_validation": "a_relire", "relu_par": "",
+                           "version_consigne": VERSION_CONSIGNE})
+        print(f"{cle[0]} {cle[1]} {appel['nom_compte']} : {len([l for l in lignes if (l['evenement_id'], l['compte_id']) == cle])}/{len(a_faire)} textes gardés")
 
     sortie = pd.concat([garder, pd.DataFrame(lignes, columns=COLONNES)], ignore_index=True)
     sortie = sortie.drop_duplicates(subset=["evenement_id", "compte_id", "type_texte"], keep="last")

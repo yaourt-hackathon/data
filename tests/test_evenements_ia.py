@@ -31,7 +31,8 @@ def test_non_conforme_est_refuse():
 def test_un_texte_valide_n_est_jamais_reecrit(tmp_path, monkeypatch):
     sortie = tmp_path / "textes.csv"
     monkeypatch.setattr(ev, "SORTIE", sortie)
-    ligne = ev.ligne("EVT-001", "reformulation", {"compris": "Compris : relu."}, "qwen2.5:7b")
+    chiffres = ev.chiffres_actuels("reformulation", "EVT-001", "", ev.lire(ev.MART / "mrt_liste_appels.csv"))
+    ligne = ev.ligne("EVT-001", "reformulation", {"compris": "Compris : relu.", "chiffres": chiffres}, "qwen2.5:7b")
     ligne["statut_validation"] = "valide"
     import pandas as pd
     pd.DataFrame([ligne], columns=ev.COLONNES).to_csv(sortie, index=False)
@@ -70,3 +71,13 @@ def test_un_refus_donne_une_seconde_chance_au_modele(monkeypatch):
     r, motif = ev.demander("consigne", "qwen2.5:7b", lambda r: "" if r["question"] == "b ?" else "refus")
     assert r == {"question": "b ?"} and motif == ""
     assert "refusée (refus)" in consignes[1]
+
+
+def test_un_texte_d_evenement_perime_est_signale_et_refait():
+    appels = pd.DataFrame({"evenement_id": ["EVT-003", "EVT-005"], "groupe_appel": ["clients", "clients"],
+                           "nb_probable": ["89", "84"]})
+    texte = {"type_texte": "correction", "evenement_id": "EVT-003", "evenement_cible": "EVT-005",
+             "texte": json.dumps({"chiffres": {"nb_avant": 89, "nb_produits": 84, "nb_clients": 1}})}
+    assert not ev.perime(texte, appels)
+    appels.loc[1, "nb_probable"] = "44"
+    assert ev.perime(texte, appels)

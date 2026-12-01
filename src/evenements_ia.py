@@ -116,6 +116,26 @@ def chez_les_clients(evenement_id, appels):
     return int(pd.to_numeric(a["nb_probable"]).sum()), len(a)
 
 
+def chiffres_actuels(type_texte, evenement_id, cible, appels):
+    """Les nombres qu'un texte d'événement cite, recalculés sur la liste d'appels du jour. Vide s'il n'en cite aucun."""
+    if type_texte == "reformulation":
+        nb_produits, nb_clients = chez_les_clients(evenement_id, appels)
+        return {"nb_produits": nb_produits, "nb_clients": nb_clients}
+    if type_texte == "correction":
+        nb_avant, _ = chez_les_clients(evenement_id, appels)
+        nb_produits, nb_clients = chez_les_clients(cible, appels)
+        return {"nb_avant": nb_avant, "nb_produits": nb_produits, "nb_clients": nb_clients}
+    return {}
+
+
+def perime(ligne_texte, appels):
+    """Vrai si les nombres du texte ne sont plus ceux du jour (une règle ou le CRM a changé depuis)."""
+    attendus = chiffres_actuels(ligne_texte["type_texte"], ligne_texte["evenement_id"], ligne_texte["evenement_cible"], appels)
+    if not attendus:
+        return False
+    return json.loads(ligne_texte["texte"]).get("chiffres") != attendus
+
+
 def controler_champs(textes, autorises, cles):
     """Rend le motif de rejet, ou une chaîne vide si tous les champs sont gardés."""
     for cle in cles:
@@ -189,6 +209,10 @@ def generer(modele, rejouer=False, refaire_anciens=False):
         deja = deja[deja["version_consigne"] == VERSION_CONSIGNE]
     if rejouer:           # on refait les textes laissés « pour plus tard »
         deja = deja[deja["statut_validation"] != "a_relire"]
+    perimes = deja.apply(lambda r: perime(r, appels), axis=1) if len(deja) else pd.Series(dtype=bool)
+    for r in deja[perimes].itertuples():
+        print(f"  {r.evenement_id} {r.type_texte} : texte périmé, régénéré (les chiffres ont changé)")
+    deja = deja[~perimes] if len(deja) else deja
     figes = {(r.evenement_id, r.type_texte, r.entree) for r in deja.itertuples() if r.statut_validation in FIGES}
     a_relire = {(r.evenement_id, r.type_texte, r.entree) for r in deja.itertuples() if r.statut_validation == "a_relire"}
     lignes, rejets = [], []
@@ -222,7 +246,8 @@ def generer(modele, rejouer=False, refaire_anciens=False):
                            if e["type"] == "reglementation" else
                            "Les étiquettes ne disent ni l'origine de la matière première, ni sa part dans la formule : "
                            "à confirmer avec le client."),
-            "ingredients": ingredients}
+            "ingredients": ingredients,
+            "chiffres": chiffres_actuels("reformulation", evt_id, "", appels)}
         lignes.append(ligne(evt_id, "reformulation", texte, modele))
         print(f"{evt_id} reformulation : gardée")
 
@@ -262,6 +287,8 @@ def generer(modele, rejouer=False, refaire_anciens=False):
             rejets.append(f"{x['evenement_id']} {x['type_texte']} : {motif}")
             continue
         texte = {c: str(r[c]).strip() for c in cles}
+        if x["type_texte"] == "correction":
+            texte["chiffres"] = chiffres_actuels("correction", x["evenement_id"], x["evenement_cible"], appels)
         if x["type_texte"] == "question_precision":   # les réponses sont fixées par nous, pas par le modèle
             texte["reponses"] = [{"libelle": rep.split(">")[0], "evenement_cible": rep.split(">")[1]} for rep in x["reponses"].split("|")]
         lignes.append(ligne(x["evenement_id"], x["type_texte"], texte, modele, x["entree"], x["evenement_cible"]))

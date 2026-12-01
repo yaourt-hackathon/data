@@ -38,6 +38,7 @@ def client(tmp_path, monkeypatch):
     ]).to_csv(tmp_path / "textes.csv", index=False)
     monkeypatch.setattr(api, "ECHANGES", tmp_path / "echanges.csv")
     monkeypatch.setattr(api, "TEXTES_EVENEMENT", tmp_path / "textes.csv")
+    monkeypatch.setattr(api, "texte_evenement_perime", lambda r, appels: False)   # testé à part
     return TestClient(api.app)
 
 
@@ -74,3 +75,15 @@ def test_les_nouveaux_champs_sont_la_meme_vides(client):
     c = client.get(f"/comptes/{appel['compte_id']}").json()
     assert "potentiel" in c and "objet_dernier_contact" in c
     assert {e["a_l_accueil"] for e in client.get("/evenements").json()["evenements"]} <= {True, False}
+
+
+def test_un_texte_d_evenement_qui_ne_cite_plus_les_chiffres_du_jour_est_perime():
+    appels = pd.DataFrame({"evenement_id": ["EVT-003", "EVT-005"], "groupe_appel": ["clients", "clients"],
+                           "nb_probable": ["89", "44"]})
+    correction = {"type_texte": "correction", "evenement_id": "EVT-003", "evenement_cible": "EVT-005",
+                  "texte": json.dumps({"chiffres": {"nb_avant": 89, "nb_produits": 44, "nb_clients": 1}})}
+    assert not api.texte_evenement_perime(correction, appels)
+    appels.loc[1, "nb_probable"] = "84"     # la règle de la lavande fine a changé depuis la relecture
+    assert api.texte_evenement_perime(correction, appels)
+    question = {"type_texte": "question_precision", "evenement_id": "EVT-004", "evenement_cible": "", "texte": "{}"}
+    assert not api.texte_evenement_perime(question, appels)

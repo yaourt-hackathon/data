@@ -453,12 +453,32 @@ def normaliser_entree(texte):
     return re.sub(r"\s+", " ", t).strip().rstrip(".!?… ").strip()
 
 
+def chez_les_clients(evenement_id, appels):
+    a = appels[(appels["evenement_id"] == evenement_id) & (appels["groupe_appel"] == "clients")]
+    return int(pd.to_numeric(a["nb_probable"]).sum()), len(a)
+
+
+def texte_evenement_perime(r, appels):
+    """Même règle que evenements_ia.perime : une reformulation ou une correction doit citer les chiffres du jour.
+    Sinon une règle a changé depuis la relecture, et l'app retombe sur son propre texte."""
+    if r["type_texte"] not in ("reformulation", "correction"):
+        return False
+    nb_produits, nb_clients = chez_les_clients(r["evenement_cible"] if r["type_texte"] == "correction" else r["evenement_id"], appels)
+    attendus = {"nb_produits": nb_produits, "nb_clients": nb_clients}
+    if r["type_texte"] == "correction":
+        attendus = {"nb_avant": chez_les_clients(r["evenement_id"], appels)[0]} | attendus
+    return json.loads(r["texte"]).get("chiffres") != attendus
+
+
 def textes_evenement_valides():
     """Textes d'événement relus : {(evenement, type, entree): ligne}. Vide tant que le fichier n'existe pas."""
     if not TEXTES_EVENEMENT.exists():
         return {}
     t = pd.read_csv(TEXTES_EVENEMENT, dtype=str, keep_default_na=False, encoding="utf-8")
     t = t[t["statut_validation"] == "valide"]
+    if APPELS.exists() and len(t):
+        appels = lire(APPELS)
+        t = t[[not texte_evenement_perime(r, appels) for _, r in t.iterrows()]]
     return {(r["evenement_id"], r["type_texte"], r["entree"]): r for _, r in t.iterrows()}
 
 

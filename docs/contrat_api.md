@@ -1,4 +1,4 @@
-# Contrat d'API — version 0.6.0
+# Contrat d'API — version 0.7.0
 
 Équipe 7 Yaourt · dépôt `data` · branche `develop` (et `main` après fusion).
 
@@ -20,8 +20,10 @@ Documentation vivante : `http://127.0.0.1:8000/docs`
 | `GET /comptes/{compte_id}` | Un compte, ses marques, les événements qui le touchent, les produits concernés | v0.4 |
 | `GET /evenements/{evenement_id}/textes` | Le « Compris : … » de l'IA et les phrases prévues sur cet événement | **v0.6** |
 | `GET /echanges?evenement_id=&type_texte=&entree=` | La réponse de l'IA à Corriger, Saisir un sujet, question de précision | **v0.6** |
+| `GET /discussion/disponible` | Le modèle de la discussion tourne-t-il ? | **v0.7** |
+| `POST /discussion` | Une question libre du commercial, réponse du LLM en direct, non relue (prototype, hors démo) | **v0.7** |
 
-Erreurs : `404` si l'événement ou le compte n'existe pas, `503` si les données ne sont pas calculées.
+Erreurs : `404` si l'événement ou le compte n'existe pas, `503` si les données ne sont pas calculées (ou, pour `/discussion`, si aucun modèle ne tourne).
 
 ## GET /evenements/{evenement_id}/appels
 
@@ -141,6 +143,24 @@ La réponse à une phrase du commercial. Paramètres : `evenement_id`, `type_tex
 
 Une phrase non prévue renvoie `404` avec `phrases_prevues`. Rien n'est généré pendant la démo.
 Un texte dont les chiffres ne sont plus ceux du jour (une règle a changé depuis la relecture) n'est pas servi.
+
+## POST /discussion (v0.7, prototype)
+
+Pas utilisée par la démo. Corps :
+
+```json
+{"evenement_id": "EVT-003", "compte_id": "CPT-001", "question": "Pourquoi Florame est en tête ?",
+ "historique": [{"question": "…", "reponse": "…"}]}
+```
+
+`compte_id` vide : on parle de l'événement pour tous les clients. `historique` : 3 échanges au plus. `question` : 300 caractères au plus.
+
+Réponse : `reponse`, `statut` (`non_relue`, ou `refusee` si les contrôles ont refusé la réponse du modèle),
+`faits_utilises` (les lignes de faits citées), `source_nom`, `source_url`, `modele`, `avertissement`, et `motif` (pour l'équipe, pas pour l'écran).
+Quand le modèle n'a pas la réponse ou qu'elle est refusée, `reponse` vaut « Je n'ai pas cette information dans nos données. »
+
+Côté application : afficher `avertissement` (badge « non relue ») et la source sous chaque réponse ;
+appeler `GET /discussion/disponible` (`disponible`, `modele`, `detail`) pour afficher ou cacher le champ. Sans Ollama, `POST /discussion` répond `503`.
 
 ## Vocabulaire
 

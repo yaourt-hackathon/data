@@ -16,6 +16,11 @@ def d():
     return discuter.donnees()
 
 
+@pytest.fixture(autouse=True)
+def journal_temporaire(tmp_path, monkeypatch):
+    monkeypatch.setattr(discuter, "JOURNAL", tmp_path / "discussions.csv")
+
+
 def repondre_avec(monkeypatch, d, reponses, **kw):
     """Fait répondre le « modèle » avec ces réponses, dans l'ordre."""
     reponses = iter(reponses)
@@ -56,8 +61,8 @@ def test_chiffre_invente_refuse_puis_second_essai(monkeypatch, d):
 def test_deux_reponses_refusees_rien_d_invente(monkeypatch, d):
     r = repondre_avec(monkeypatch, d, [{"reponse": "Ces produits sont non conformes."},
                                        {"reponse": "Le prix va monter de 40 %."}], compte_id="CPT-001")
-    assert r["statut"] == "refusee"
-    assert "non conformes" not in r["reponse"] and "40" not in r["reponse"]
+    assert r["statut"] == "refusee" and r["motif"]
+    assert r["reponse"] == discuter.NE_SAIT_PAS   # le commercial voit la même phrase que pour une info absente
 
 
 def test_ne_sait_pas_passe(monkeypatch, d):

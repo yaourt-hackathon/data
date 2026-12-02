@@ -12,12 +12,17 @@ Hors démo : il faut Ollama qui tourne (OLLAMA_URL, voir .env.example). L'API ex
 """
 import argparse
 import json
+import os
 import re
 import sys
 import urllib.error
 import urllib.request
+from datetime import datetime
+from pathlib import Path
 
-from commun import GOLD, MART, SILVER, lire, normaliser
+import pandas as pd
+
+from commun import GOLD, MART, RACINE, lire, normaliser
 from textes_ia import (INTERDITS, MODELE_DEFAUT, NOMBRES, OBLIGATIONS, OLLAMA, TEMPERATURE, date_fr, faits,
                        nombres_autorises, produits_a_citer, relation, vocabulaire_hors_faits)
 
@@ -52,6 +57,11 @@ Faits :
 Question du KAM : {question}"""
 
 
+# Journal des questions : sert à voir ce qui est refusé et à améliorer la consigne. Jamais versionné (.gitignore).
+JOURNAL = Path(os.environ.get("JOURNAL_DISCUSSION", RACINE / "data/journal/discussions.csv"))
+COLONNES_JOURNAL = ["horodatage", "evenement_id", "compte_id", "question", "reponse", "statut", "motif", "modele"]
+
+
 class ModeleIndisponible(Exception):
     """Ollama ne répond pas : pas de discussion possible (c'est le cas dans Docker)."""
 
@@ -62,8 +72,13 @@ def donnees():
             "impact": lire(GOLD / "gld_fct_impact_produit.csv"),
             "evenements": lire(GOLD / "gld_dim_evenements.csv").set_index("evenement_id"),
             "comptes": lire(GOLD / "gld_dim_comptes.csv").set_index("compte_id"),
-            "textes": lire(GOLD / "gld_fct_textes_ia.csv"),
-            "regles": lire(SILVER / "evenements/slv_ref_regles_detection.csv")}
+            "textes": lire(GOLD / "gld_fct_textes_ia.csv")}
+
+
+def ingredients_connus(impact):
+    """Tous les ingrédients visés, pris dans le gold (l'image Docker n'a pas le silver)."""
+    cellules = pd.concat([impact["elements_directs"], impact["elements_indices"]])
+    return sorted({normaliser(e) for c in cellules for e in c.split("|") if e})
 
 
 def liste_produits(produits, nb=12):
@@ -162,12 +177,36 @@ def appeler(consigne, modele, graine):
         return {}
 
 
+def disponible(modele=MODELE_DEFAUT):
+    """Le modèle tourne-t-il, et est-il téléchargé ? Réponse rapide : l'app s'en sert pour afficher ou cacher le champ."""
+    adresse = OLLAMA.rsplit("/api/", 1)[0] + "/api/tags"
+    try:
+        with urllib.request.urlopen(adresse, timeout=1) as r:
+            modeles = [m.get("name", "") for m in json.loads(r.read()).get("models", [])]
+    except (urllib.error.URLError, OSError, ValueError):
+        return False, f"Ollama ne répond pas sur {adresse.rsplit('/api/', 1)[0]}"
+    if modele not in modeles:
+        return False, f"Modèle {modele} absent : ollama pull {modele}"
+    return True, ""
+
+
+def journaliser(resultat):
+    """Garde la trace de l'échange. Au mieux : si le dossier n'est pas accessible (Docker en lecture seule), on continue."""
+    ligne = {"horodatage": datetime.now().isoformat(timespec="seconds")} | {c: resultat.get(c, "") for c in COLONNES_JOURNAL[1:]}
+    try:
+        JOURNAL.parent.mkdir(parents=True, exist_ok=True)
+        pd.DataFrame([ligne], columns=COLONNES_JOURNAL).to_csv(
+            JOURNAL, mode="a", header=not JOURNAL.exists(), index=False, encoding="utf-8", lineterminator="\n")
+    except OSError:
+        pass
+
+
 def repondre(d, evenement_id, question, compte_id=None, historique=(), modele=MODELE_DEFAUT):
     """Une question -> une réponse contrôlée. Deux essais ; si les deux sont refusés, on ne montre rien d'inventé."""
     if evenement_id not in d["evenements"].index:
         raise KeyError(f"Événement inconnu : {evenement_id}")
     bloc = faits_compte(d, evenement_id, compte_id) if compte_id else faits_evenement(d, evenement_id)
-    hors_faits = vocabulaire_hors_faits(bloc, sorted({normaliser(n) for n in d["regles"]["nom_usuel"]}))
+    hors_faits = vocabulaire_hors_faits(bloc, ingredients_connus(d["impact"]))
     passe = "\n".join(f"KAM : {h['question']}\nToi : {h['reponse']}" for h in list(historique)[-NB_HISTORIQUE:]) or "aucun"
     consigne = CONSIGNE.format(ne_sait_pas=NE_SAIT_PAS, faits=bloc, historique=passe, question=question.strip())
     etiquettes = {l[2:].split(" :")[0] for l in bloc.splitlines() if l.startswith("- ")}
@@ -184,10 +223,13 @@ def repondre(d, evenement_id, question, compte_id=None, historique=(), modele=MO
             utilises = [f for f in (r.get("faits_utilises") or []) if isinstance(f, str) and f in etiquettes]
             if texte == NE_SAIT_PAS:
                 utilises = []   # rien trouvé : il n'a utilisé aucun fait
-            return resultat | {"reponse": texte, "statut": "non_relue", "motif": "", "faits_utilises": utilises}
-    return resultat | {"reponse": "Je préfère ne pas répondre : ma réponse ne passait pas nos contrôles. "
-                                  f"Voir la source : {evenement['source_nom']}.",
-                       "statut": "refusee", "motif": motif, "faits_utilises": []}
+            resultat |= {"reponse": texte, "statut": "non_relue", "motif": "", "faits_utilises": utilises}
+            break
+    else:
+        # réponse refusée : pour le commercial, c'est la même chose qu'une information absente de nos données
+        resultat |= {"reponse": NE_SAIT_PAS, "statut": "refusee", "motif": motif, "faits_utilises": []}
+    journaliser(resultat)
+    return resultat
 
 
 def main(argv=None):
@@ -195,6 +237,7 @@ def main(argv=None):
     options.add_argument("--evenement", required=True, help="ex. EVT-003")
     options.add_argument("--compte", default=None, help="ex. CPT-001 ; sans compte, on parle de l'événement")
     options.add_argument("--modele", default=MODELE_DEFAUT)
+    options.add_argument("--details", action="store_true", help="afficher le motif quand une réponse est refusée")
     args = options.parse_args(argv)
 
     d = donnees()
@@ -227,13 +270,12 @@ def main(argv=None):
             raise SystemExit(f"ERREUR : {erreur}.\nOuvrir l'application Ollama, puis : ollama pull {args.modele}")
         print(f"IA   > {r['reponse']}")
         if r["reponse"] == NE_SAIT_PAS:
-            print("       (aucun de nos faits ne répond à cette question)\n")
-        elif r["statut"] == "non_relue":
+            detail = f" · refusée : {r['motif']}" if args.details and r["motif"] else ""
+            print(f"       (aucun de nos faits ne répond à cette question · source : {r['source_nom']}{detail})\n")
+        else:
             base = ", ".join(r["faits_utilises"]) or "les faits"
             print(f"       (basé sur : {base} · source : {r['source_nom']} · non relue)\n")
             historique.append({"question": question, "reponse": r["reponse"]})
-        else:
-            print(f"       (réponse refusée par les contrôles : {r['motif']})\n")
     return 0
 
 

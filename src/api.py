@@ -5,6 +5,7 @@ Règle de livraison : on ajoute des routes et des champs, on ne renomme ni ne re
 """
 import json
 import re
+import sys
 from pathlib import Path
 from typing import Literal
 
@@ -12,6 +13,9 @@ import pandas as pd
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # discuter.py importe commun et textes_ia directement
+import discuter  # noqa: E402
 
 RACINE = Path(__file__).resolve().parent.parent
 MART = RACINE / "data/04_mart/mrt_notedetete_fct_exposition_marque.csv"
@@ -244,6 +248,39 @@ class ErreurEchange(BaseModel):
     phrases_prevues: list[PhrasePrevue]
 
 
+class Tour(BaseModel):
+    question: str = Field(..., max_length=300)
+    reponse: str = Field(..., max_length=800)
+
+
+class DemandeDiscussion(BaseModel):
+    evenement_id: str = Field(..., examples=["EVT-003"])
+    compte_id: str | None = Field(None, description="Vide : on parle de l'événement pour tous les clients", examples=["CPT-001"])
+    question: str = Field(..., min_length=2, max_length=300, examples=["Pourquoi Florame est en tête ?"])
+    historique: list[Tour] = Field([], max_length=3, description="Les derniers échanges, pour suivre la conversation")
+
+
+class ReponseDiscussion(BaseModel):
+    evenement_id: str
+    compte_id: str
+    question: str
+    reponse: str = Field(..., examples=["Florame est en tête : 80 de ses 231 produits analysés sont en exposition probable."])
+    statut: Literal["non_relue", "refusee"] = Field(..., description="refusee : la réponse du modèle n'a pas passé les contrôles ; "
+                                                                     "on affiche alors « Je n'ai pas cette information dans nos données. »")
+    motif: str = Field("", description="Pourquoi les contrôles ont refusé la réponse (pour l'équipe, pas pour l'écran)")
+    faits_utilises: list[str] = Field([], examples=[["Classement", "Produits analysés"]])
+    source_nom: str
+    source_url: str
+    modele: str
+    avertissement: str = Field("Réponse générée en direct à partir de nos données, non relue.")
+
+
+class EtatDiscussion(BaseModel):
+    disponible: bool = Field(..., examples=[False])
+    modele: str = Field(..., examples=["qwen2.5:7b"])
+    detail: str = Field("", description="Vide si disponible", examples=["Ollama ne répond pas sur http://127.0.0.1:11434"])
+
+
 TextesEvenement.model_rebuild()
 
 
@@ -254,7 +291,7 @@ app = FastAPI(
                 "le CRM des commerciaux, et d'un export d'ERP, sans décrire aucune relation réelle. "
                 "Données réelles Open Beauty Facts. Liste d'allergènes provisoire, à vérifier sur EUR-Lex. "
                 "On parle d'« exposition probable », jamais de « non-conformité ».",
-    version="0.6.0",
+    version="0.7.0",
 )
 
 SOURCE = {"reglement": "UE 2023/1545", "catalogue": "Open Beauty Facts (ODbL)",
@@ -522,3 +559,33 @@ def echange(evenement_id: str = Query(..., examples=["EVT-003"]),
     return {"evenement_id": cle[0], "type_texte": type_texte, "entree": r["entree"], "evenement_cible": r["evenement_cible"],
             "modele_textes": r["modele"], "date_textes": r["date_generation"]} | {
         k: v for k, v in texte.items() if k in Echange.model_fields}
+
+
+ERREURS_DISCUSSION = {404: {"model": Erreur, "description": "Événement inconnu, ou compte absent de sa liste d'appels"},
+                      503: {"model": Erreur, "description": "Aucun modèle ne tourne : la discussion est indisponible"}}
+
+
+@app.get("/discussion/disponible", tags=["Discussion (prototype)"], response_model=EtatDiscussion)
+def discussion_disponible():
+    """Le modèle tourne-t-il ? L'app affiche le champ « Poser une question » seulement si oui."""
+    ok, detail = discuter.disponible()
+    return {"disponible": ok, "modele": discuter.MODELE_DEFAUT, "detail": detail}
+
+
+@app.post("/discussion", tags=["Discussion (prototype)"], response_model=ReponseDiscussion, responses=ERREURS_DISCUSSION)
+def discussion(demande: DemandeDiscussion):
+    """Une question libre du commercial, sur un client ou sur un événement.
+
+    Le code construit les faits à partir du médaillon, le LLM local répond seulement avec eux, les contrôles filtrent.
+    Rien n'est relu : la réponse est marquée « non relue ». Hors de la démonstration, il faut Ollama (OLLAMA_URL)."""
+    for chemin in (APPELS, EVENEMENTS, COMPTES, TEXTES_IA):
+        lire(chemin)   # 503 clair si les données manquent
+    evenement_id = demande.evenement_id.upper()
+    compte_id = demande.compte_id.upper() if demande.compte_id else None
+    try:
+        return discuter.repondre(discuter.donnees(), evenement_id, demande.question, compte_id,
+                                 [t.model_dump() for t in demande.historique])
+    except KeyError as erreur:
+        raise HTTPException(status_code=404, detail=str(erreur).strip("'\""))
+    except discuter.ModeleIndisponible as erreur:
+        raise HTTPException(status_code=503, detail=f"Discussion indisponible : {erreur}")

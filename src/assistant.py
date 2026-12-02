@@ -35,6 +35,9 @@ Le fait, la question et les relances sont déjà écrits et relus (ci-dessous). 
 {regles}
 
 L'accroche cite {rappel}. Exemple de ton : « Bonjour, je vous appelle suite à notre échange du 03/09 sur votre gamme solaire. »
+La prochaine étape propose quelque chose de concret à faire ensemble, pas une question sur ce que pense le client.
+Exemples : « On organise un point avec votre équipe technique pour regarder ces produits ? »
+« Je vous envoie la liste des produits concernés et on en reparle avec votre équipe ? »
 
 Réponds en JSON : {{"accroche": "...", "prochaine_etape": "..."}}
 
@@ -102,6 +105,8 @@ Notes du KAM : {notes}"""
 
 # un appel n'est pas un courrier
 FORMULES = re.compile(r"madame|monsieur|je me permets|je vous prie|cordialement|veuillez|n'h[ée]sitez pas", re.I)
+ACTION = re.compile(r"\b(on|ensemble|point|rendez|echantillon|envoi|equipe|visio|reunion|rencontr|organis|planifi|caler"
+                    r"|fix|rappel|proposition|devis|essai|test|semaine|demo)")
 COURT = 160   # accroche et prochaine étape : une phrase dite au téléphone, environ 25 mots
 ELISION = re.compile(r"\b[ld]'[bcdfgjkmnpqrstvwxz]", re.I)   # « l'client » : le modèle a raté une phrase
 
@@ -186,7 +191,12 @@ def preparer(d, evenement_id, compte_id, modele=MODELE_DEFAUT):
         if len(t) > COURT:
             return "prochaine étape trop longue"
         proches = [q for q in deja if len(mots(t) & mots(q)) >= 0.6 * max(1, len(mots(t)))]
-        return "répète la question ou une relance" if proches else ""
+        if proches:
+            return "répète la question ou une relance"
+        # « Pourriez-vous me faire part de vos préoccupations ? » relance la discussion mais ne propose rien
+        if not ACTION.search(normaliser(t)):
+            return "ne propose pas d'action à faire ensemble"
+        return ""
 
     a_citer = " et ".join(x for x in (f"la date {date_fr(compte['dernier_contact'])}" if compte["dernier_contact"] else "",
                                      f"l'objet « {compte['objet_dernier_contact']} »" if compte["objet_dernier_contact"] else "") if x)
@@ -281,6 +291,7 @@ def compte_rendu(d, evenement_id, compte_id, notes, modele=MODELE_DEFAUT):
     bloc, _, appel, hors_faits = contexte(d, evenement_id, compte_id)
     client = " ".join(l for l in bloc.splitlines() if l.startswith(("- Compte", "- Relation", "- Événement")))
     bloc_notes = f"- Notes du KAM : {notes}"   # seuls chiffres permis : ceux des notes, pas ceux de la détection
+    hors_faits = [i for i in hors_faits if i not in normaliser(notes)]   # « lavande fine » écrit par le KAM n'est pas inventé
     gardes, motifs = rediger(CONSIGNE_COMPTE_RENDU.format(regles=REGLES, client=client, notes=notes.strip()),
                              bloc_notes, hors_faits, ["compte_rendu", "prochaine_action"], modele,
                              min_mots={"compte_rendu": 6, "prochaine_action": 3}, d=d)

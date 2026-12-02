@@ -33,6 +33,16 @@ SPECULATION = re.compile(r"p[ée]nurie|rupture|flamb[ée]|hausse des prix|prix (
                          r"envol[ée]|explos", re.I)
 PERSONNE = re.compile(r"\b(?i:mme|mlle|m\.|mr|madame|monsieur)\s+[A-ZÉ][a-zé]+")   # aucun nom de personne dans nos données
 DATE = re.compile(r"\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b")
+MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"]
+DATE_EN_LETTRES = re.compile(r"\b(\d{1,2})(?:er)?\s+(" + "|".join(MOIS) + r")(?:\s+(\d{4}))?\b", re.I)
+
+
+def dates_en_chiffres(texte):
+    """« 15 décembre 2026 » devient « 15/12/2026 » : une date écrite en lettres reste une date, pas un chiffre inventé."""
+    def chiffres(m):
+        date = f"{int(m.group(1)):02d}/{MOIS.index(m.group(2).lower()) + 1:02d}"
+        return f"{date}/{m.group(3)}" if m.group(3) else date
+    return DATE_EN_LETTRES.sub(chiffres, texte)
 SALUTATION = re.compile(r"(hello|bonjour|salut|coucou|hey|bonsoir|merci( beaucoup)?|ok( merci)?|super|help|aide|aide[- ]moi|"
                         r"tu (fais|sais faire) quoi|que (peux|sais)[- ]tu faire|qu'est[- ]ce que tu (peux|sais) faire)")
 TEMPS_RELATIF = re.compile(r"il y a (quelques|deux|trois|\d+)|r[ée]cemment|la semaine derni[èe]re|le mois dernier|\bhier\b|"
@@ -183,9 +193,10 @@ def controler(reponse, bloc, hors_faits, min_mots=6):
     if TEMPS_RELATIF.search(reponse):   # « récemment » quand le dernier échange date de 6 semaines : on donne la date
         return "temps relatif inventé : donner la date"
     # une date est un tout : « 04/12/2025 » n'autorise pas « 12 produits » ; et une date citée doit exister dans les faits
+    reponse, bloc = dates_en_chiffres(reponse), dates_en_chiffres(bloc)   # la date peut être en lettres des deux côtés
     dates_faits = DATE.findall(bloc)
     for x in DATE.findall(reponse):
-        if not any(f.startswith(x) for f in dates_faits):
+        if not any(f.startswith(x) or x.startswith(f) for f in dates_faits):
             return f"date absente des faits : {x}"
     inventes = sorted(set(NOMBRES.findall(DATE.sub(" ", reponse).replace("\u202f", " "))) - nombres_autorises(DATE.sub(" ", bloc)))
     if inventes:
@@ -237,6 +248,149 @@ def journaliser(resultat):
         pass
 
 
+# ---- Les questions courantes : le code répond lui-même, depuis le médaillon. Juste à chaque fois, et instantané. ----
+
+INTENTIONS_COMPTE = [   # l'ordre compte : « que dire s'il hésite » est une relance, pas la question
+    ("conformite", r"conforme|non[- ]conformite|illegal|interdit|hors la loi|en regle"),
+    ("echeance", r"echeance|date limite|jusqu.a quand|delai|avant quand|a partir de quand"),
+    # « il faut qu'il change de fournisseur ? » : on ne décide pas pour le client, on donne le fait et la question à lui poser
+    ("conseil", r"\b(il faut|faut.il|doit.il|devrait|qu.est.ce qu.il doit|que doit|change[rz]? de fournisseur|a sa place)"),
+    ("situation", r"resume|situation|en une phrase|fais.moi le point|point sur"),
+    ("ingredients", r"ingredient|substance|allergene|qu.est.ce qui (pose|est vise)|pose probleme|quelles? matieres?"),
+    ("relances", r"relanc|hesit|objection|s.il (dit|refuse|repond) non|pas interesse|s.il bloque|il refuse"),
+    ("prochaine", r"propos|fin d.appel|prochaine etape|conclure|pour finir|suite a donner|next step"),
+    ("source", r"source|d.ou (vient|ca vient)|qui (le )?dit|preuve|fiable|sur quoi tu te bases|reference officielle"),
+    ("relation", r"dernier (echange|contact|rendez|appel)|relation|historique|quand (on|est-ce qu.on) (s.est|a) (parle|vu)"),
+    ("produits", r"produit|citer|cite|lesquels|references|gamme"),
+    ("combien", r"combien|nombre|quelle part|pourcentage|%"),
+    ("classement", r"pourquoi .*(en tete|premier|classe|ce client|lui|{nom})|en tete|classement|rang|priorit|score"),
+    ("question", r"quoi (lui )?dire|que dire|commenc|ouvrir|accroche|quelle question|que (lui )?demander|j.attaque"),
+    ("resume", r"ce qui change|c.est quoi|explique|resume|contexte|de quoi (il|on) (s.agit|parle)|l.evenement|le sujet"),
+]
+INTENTIONS_EVENEMENT = [
+    ("conformite", r"conforme|non[- ]conformite|illegal|interdit|hors la loi|en regle"),
+    ("echeance", r"echeance|date limite|jusqu.a quand|delai|avant quand|a partir de quand"),
+    ("appeler", r"qui|premier|ordre|appeler|priorit|liste|clients? (a|en) (appeler|tete)"),
+    ("combien", r"combien|nombre|total"),
+    ("source", r"source|d.ou (vient|ca vient)|qui (le )?dit|preuve|fiable"),
+    ("resume", r"ce qui change|c.est quoi|explique|resume|contexte|de quoi|l.evenement|le sujet"),
+]
+
+
+# « combien », « c'est quoi », « qui » sont trop vagues seuls : « combien fait 1 plus 1 » n'est pas une question sur nos données
+VAGUES = {"combien", "resume", "appeler"}
+ANCRES = (r"produit|client|compte|exposi|probable|possible|touche|concerne|vise|ingredient|evenement|sujet|appel"
+          r"|marque|gamme|etiquet|reglement|crise|recolte|\b(lui|il|elle|ils|ca|cela|ce client)\b")
+
+
+def intention(question, compte_id, nom_compte="", titre=""):
+    q = normaliser(question)
+    mots_titre = [m for m in re.findall(r"[a-z]{4,}", normaliser(titre)) if m not in {"pour", "dans", "avec", "divisee"}]
+    ancre = re.search(ANCRES, q) or (nom_compte and normaliser(nom_compte) in q) or any(m[:-1] in q for m in mots_titre)
+    for nom, motif in (INTENTIONS_COMPTE if compte_id else INTENTIONS_EVENEMENT):
+        if re.search(motif.replace("{nom}", re.escape(normaliser(nom_compte)) or "$^"), q):
+            return None if nom in VAGUES and not ancre else nom
+    return None
+
+
+def textes_relus(d, evenement_id, compte_id):
+    t = d["textes"]
+    t = t[(t["evenement_id"] == evenement_id) & (t["compte_id"] == compte_id) & (t["statut_validation"] == "valide")]
+    return dict(zip(t["type_texte"], t["texte"]))
+
+
+def reponse_directe(d, evenement_id, question, compte_id=None):
+    """Rend (texte, faits utilisés) quand la question est courante, sinon None : le modèle prendra le relais."""
+    quoi = intention(question, compte_id, d["comptes"].loc[compte_id, "nom_compte"] if compte_id else "",
+                     d["evenements"].loc[evenement_id, "titre"])
+    if not quoi:
+        return None
+    ev = d["evenements"].loc[evenement_id]
+    source = ev["source_nom"] + (f", {date_fr(ev['date_publication'])}" if ev["date_publication"] else "")
+    appels = d["appels"][d["appels"]["evenement_id"] == evenement_id]
+    if quoi == "source":
+        return f"Source : {source}. {ev['resume']} Lien : {ev['source_url']}", ["Source", "Ce qui change"]
+    if quoi == "echeance":
+        if ev["date_echeance"]:
+            return f"Échéance : {date_fr(ev['date_echeance'])} ({ev['titre']}). Source : {source}.", ["Échéance", "Source"]
+        return f"Pas d'échéance réglementaire pour « {ev['titre']} » : c'est un événement de marché. Source : {source}.", ["Source"]
+    if quoi == "conformite":
+        nature = (" C'est une obligation d'étiquetage, pas une interdiction." if ev["type"] == "reglementation"
+                  else " C'est un événement de marché, pas une règle.")
+        base = ("On ne parle jamais de non-conformité : les étiquettes ne donnent pas les concentrations, "
+                "on parle donc d'exposition probable ou possible." + nature)
+        if not compte_id:
+            return base, ["Ce qui change"]
+    if not compte_id:
+        clients = appels[appels["groupe_appel"] == "clients"].assign(r=lambda x: x["rang"].astype(int)).sort_values("r")
+        total = sum(clients["nb_probable"].astype(int))
+        if quoi == "appeler":
+            ordre = ", ".join(f"{r['rang']}. {r['nom_compte']} ({r['nb_probable']} sur {r['nb_produits_analyses']})"
+                              for _, r in clients.head(3).iterrows())
+            return (f"Dans l'ordre : {ordre}. Le classement suit la part de produits en exposition probable chez chaque client.",
+                    ["Clients à appeler, dans l'ordre"])
+        if quoi == "combien":
+            return f"{total} produits en exposition probable chez {len(clients)} clients.", ["Chez les clients"]
+        return f"{ev['titre']} : {ev['resume']}", ["Ce qui change"]
+
+    a = appels[appels["compte_id"] == compte_id].iloc[0]
+    c = d["comptes"].loc[compte_id]
+    nom, relus = a["nom_compte"], textes_relus(d, evenement_id, compte_id)
+    impact = d["impact"]
+    probables = impact[(impact["evenement_id"] == evenement_id) & impact["marque"].isin(c["marques"].split("|"))
+                       & (impact["niveau"] == "probable")]
+    if quoi == "conformite":
+        return base + f" Chez {nom} : {a['nb_probable']} produits sur {a['nb_produits_analyses']} en exposition probable.", \
+            ["Ce qui change", "Produits analysés"]
+    if quoi == "conseil":
+        return (f"Nos données ne permettent pas de décider à la place de {nom}. Ce qu'elles montrent : {a['nb_probable']} "
+                f"produits sur {a['nb_produits_analyses']} en exposition probable. Le mieux est de lui poser la question : "
+                f"« {relus.get('question', a['question'])} »", ["Produits analysés", "Question à poser au client"])
+    if quoi == "ingredients":
+        compte = pd.Series([e for x in probables["elements_directs"] for e in dict.fromkeys(x.split("|")) if e]).value_counts()
+        if compte.empty:
+            return None
+        top = ", ".join(f"{e} ({n} produit{'s' if n > 1 else ''})" for e, n in compte.head(5).items())
+        reste = f", et {len(compte) - 5} autres" if len(compte) > 5 else ""
+        return (f"Chez {nom}, les ingrédients visés les plus fréquents sur les étiquettes : {top}{reste}. "
+                f"{a['nb_probable']} produits sur {a['nb_produits_analyses']} en exposition probable.", ["Produits en exposition probable"])
+    dernier = (f"le {date_fr(c['dernier_contact'])}" + (f" ({c['objet_dernier_contact']})" if c["objet_dernier_contact"] else "")
+               if c["dernier_contact"] else "aucun échange noté")
+    n = len(appels[appels["groupe_appel"] == a["groupe_appel"]])
+    if quoi == "classement":
+        return (f"{nom} est n°{a['rang']} sur {n} {a['groupe_appel']} à appeler : {a['raison_classement']} "
+                f"Dernier échange : {dernier}.", ["Classement", "Relation"])
+    if quoi in ("produits", "combien") and "possib" in normaliser(question):
+        return (f"{a['nb_possible']} produit{'s' if a['nb_possible'] not in ('0', '1') else ''} de {nom} en exposition possible, "
+                f"et {a['nb_probable']} en exposition probable, sur {a['nb_produits_analyses']} analysés.", ["Produits analysés"])
+    if quoi in ("produits", "combien"):
+        noms = [re.sub(r" \([^()]*\)$", "", x) for x in produits_a_citer(probables).split(" ; ") if x]
+        a_citer = (", ".join(noms[:-1]) + f" et {noms[-1]}") if len(noms) > 1 else "".join(noms)
+        possible = f" Et {a['nb_possible']} en exposition possible." if a["nb_possible"] != "0" else ""
+        texte = f"{a['nb_probable']} des {a['nb_produits_analyses']} produits de {nom} sont en exposition probable.{possible}"
+        return ((texte + (f" À citer en premier : {a_citer}." if a_citer else "")) if quoi == "produits" else texte,
+                ["Produits analysés", "Produits à citer"])
+    if quoi == "relances":
+        r = json.loads(relus["relances"]) if relus.get("relances") else []
+        if r:
+            return "S'il hésite : " + " ou ".join(f"« {x} »" for x in r), ["Relances relues"]
+        return None
+    if quoi == "prochaine":
+        return ("Proposez un point avec son équipe : « Voulez-vous qu'on regarde ensemble ces produits avec votre équipe "
+                "technique ? »", ["Produits en exposition probable"])
+    if quoi == "question":
+        return f"Après le fait, posez la question : « {relus.get('question', a['question'])} »", ["Question à poser au client"]
+    if quoi == "relation":
+        return f"Dernier échange avec {nom} : {dernier}. Classe de CA {c['classe_ca'] or 'non renseignée'}.", ["Relation"]
+    if quoi == "situation":
+        noms = [re.sub(r" \([^()]*\)$", "", x) for x in produits_a_citer(probables, 1).split(" ; ") if x]
+        cite = f", dont {noms[0]}" if noms else ""
+        return (f"{nom} est n°{a['rang']} sur {n} pour « {ev['titre']} » : {a['nb_probable']} produits sur "
+                f"{a['nb_produits_analyses']} en exposition probable{cite}. Dernier échange : {dernier}.", ["Classement", "Relation"])
+    return (f"{ev['titre']} : {ev['resume']} Chez {nom} : {a['nb_probable']} produits sur {a['nb_produits_analyses']} "
+            "en exposition probable.", ["Ce qui change", "Produits analysés"])
+
+
 def repondre(d, evenement_id, question, compte_id=None, historique=(), modele=MODELE_DEFAUT):
     """Une question -> une réponse contrôlée. Deux essais ; si les deux sont refusés, on ne montre rien d'inventé."""
     if evenement_id not in d["evenements"].index:
@@ -256,7 +410,12 @@ def repondre(d, evenement_id, question, compte_id=None, historique=(), modele=MO
         exemples = (f"pourquoi {nom} est en tête, quels produits citer, quoi proposer en fin d'appel" if nom
                     else "qui appeler en premier, combien de clients sont touchés, ce qui change")
         resultat |= {"reponse": f"Bonjour ! Je peux vous aider à préparer {sujet} : {exemples}.",
-                     "statut": "code", "motif": "", "faits_utilises": []}
+                     "statut": "code", "motif": "", "faits_utilises": [], "modele": ""}
+        return resultat
+    directe = reponse_directe(d, evenement_id, question, compte_id)
+    if directe:   # question courante : le code répond depuis nos données, pas de modèle
+        resultat |= {"reponse": directe[0], "statut": "donnees", "motif": "", "faits_utilises": directe[1], "modele": ""}
+        journaliser(resultat)
         return resultat
 
     motif = ""
@@ -432,6 +591,9 @@ def main(argv=None):
         print(f"IA   > {r['reponse']}")
         if r["statut"] == "code":
             print()
+        elif r["statut"] == "donnees":
+            print(f"       (tiré directement de nos données · source : {r['source_nom']})\n")
+            historique.append({"question": question, "reponse": r["reponse"]})
         elif r["reponse"] == NE_SAIT_PAS:
             detail = f" · refusée : {r['motif']}" if args.details and r["motif"] else ""
             print(f"       (aucun de nos faits ne répond à cette question · source : {r['source_nom']}{detail})\n")

@@ -26,7 +26,7 @@ def modele(monkeypatch, *reponses):
 
 def test_reponse_non_relue(client, monkeypatch):
     modele(monkeypatch, "Florame est en tête : 80 de ses 231 produits analysés sont en exposition probable.")
-    r = client.post("/discussion", json={"evenement_id": "evt-003", "compte_id": "cpt-001", "question": "Pourquoi Florame ?"})
+    r = client.post("/discussion", json={"evenement_id": "evt-003", "compte_id": "cpt-001", "question": "Qu'en penses-tu ?"})
     assert r.status_code == 200
     j = r.json()
     assert j["statut"] == "non_relue" and j["faits_utilises"] == ["Classement"]
@@ -56,7 +56,7 @@ def test_modele_absent_503(client, monkeypatch):
     def absent(*a):
         raise discuter.ModeleIndisponible("Ollama ne répond pas")
     monkeypatch.setattr(discuter, "appeler", absent)
-    r = client.post("/discussion", json={"evenement_id": "EVT-003", "question": "Qui appeler en premier ?"})
+    r = client.post("/discussion", json={"evenement_id": "EVT-003", "question": "Qu'en penses-tu ?"})
     assert r.status_code == 503 and "indisponible" in r.json()["detail"]
 
 
@@ -75,7 +75,7 @@ def test_chaque_echange_est_journalise(client, monkeypatch):
     modele(monkeypatch, "Florame est en tête : 80 de ses 231 produits analysés sont en exposition probable.",
            "Ces produits sont non conformes.", "Ces produits restent non conformes chez Florame.")
     client.post("/discussion", json={"evenement_id": "EVT-003", "compte_id": "CPT-001", "question": "Pourquoi ?"})
-    client.post("/discussion", json={"evenement_id": "EVT-003", "compte_id": "CPT-001", "question": "Conforme ?"})
+    client.post("/discussion", json={"evenement_id": "EVT-003", "compte_id": "CPT-001", "question": "Et alors, on fait quoi ?"})
     j = pd.read_csv(discuter.JOURNAL, dtype=str).fillna("")
     assert list(j["statut"]) == ["non_relue", "refusee"]
     assert j.loc[1, "motif"] == "vocabulaire interdit"
@@ -104,3 +104,8 @@ def test_saisir_un_sujet_inconnu(client):
     assert r.status_code == 200 and r.json()["statut"] == "inconnu"
     j = pd.read_csv(discuter.JOURNAL, dtype=str).fillna("")
     assert j.loc[0, "statut"] == "sujet_inconnu"
+
+
+def test_question_courante_repondue_par_le_code(client):
+    r = client.post("/discussion", json={"evenement_id": "EVT-003", "compte_id": "CPT-001", "question": "Quels produits je cite ?"})
+    assert r.status_code == 200 and r.json()["statut"] == "donnees" and "80 des 231" in r.json()["reponse"]

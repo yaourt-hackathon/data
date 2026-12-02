@@ -211,3 +211,21 @@ def test_recemment_refuse_partout(monkeypatch, d):
     modele(monkeypatch, recent)
     r = assistant.ajuster(d, "EVT-003", "CPT-001", fait, "libre", "Mentionne le brief gamme visage bio")
     assert r["statut"] == "refusee" and "récemment" not in r["texte"]
+
+
+def test_compte_rendu_garde_les_mots_des_notes(monkeypatch, d):
+    modele(monkeypatch, {"compte_rendu": "Le client n'est pas disponible et s'intéresse à la lavande fine. Il demande à être rappelé le 15/12.",
+                         "prochaine_action": "Rappeler le client le 15/12."})
+    r = assistant.compte_rendu(d, "EVT-003", "CPT-001", "pas dispo, rappeler le 15/12, intéressé par la lavande fine")
+    assert r["origine"]["compte_rendu"] == "ia_non_relue" and "lavande fine" in r["compte_rendu"]
+
+
+@pytest.mark.parametrize("texte, propose", [
+    ("Pourriez-vous me faire part de vos préoccupations concernant l'origine de la lavande ?", False),
+    ("Pourriez-vous nous donner votre avis sur la meilleure façon de gérer les allergènes ?", False),
+    ("Voulez-vous qu'on regarde ensemble ces produits avec votre équipe technique ?", True),
+    ("On cale un point la semaine prochaine pour voir les alternatives ?", True),
+    ("Je vous envoie des échantillons de lavande fine pour vos essais ?", True),
+])
+def test_la_prochaine_etape_propose_une_action(texte, propose):
+    assert bool(assistant.ACTION.search(assistant.normaliser(texte))) is propose

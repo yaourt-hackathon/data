@@ -88,6 +88,7 @@ Les colonnes attendues sont décrites dans ce README et dans `docs/contrat_api.m
 ## Documentation
 
 `docs/contrat_api.md` : les routes, les champs et ce qu'ils veulent dire côté application (v0.7.0).
+`docs/assistant_pour_app.md` : brancher la discussion et l'assistant d'appel dans l'app, bouton par bouton.
 `docs/adr/` : les décisions d'architecture (textes de l'IA pré-calculés et relus).
 `docs/benchmark_llm.pdf` : la comparaison des modèles locaux (la version qui fait foi est à la racine du fork `example-rag`).
 

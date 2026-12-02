@@ -266,7 +266,8 @@ class ReponseDiscussion(BaseModel):
     compte_id: str
     question: str
     reponse: str = Field(..., examples=["Florame est en tête : 80 de ses 231 produits analysés sont en exposition probable."])
-    statut: Literal["non_relue", "refusee", "code"] = Field(..., description="code : réponse écrite par le code (salutation) ; "
+    statut: Literal["non_relue", "refusee", "code", "donnees"] = Field(..., description="donnees : question courante, le code répond "
+                                                                     "depuis nos données (sans modèle) ; code : salutation ; "
                                                                      "refusee : la réponse du modèle n'a pas passé les contrôles ; "
                                                                      "on affiche alors « Je n'ai pas cette information dans nos données. »")
     motif: str = Field("", description="Pourquoi les contrôles ont refusé la réponse (pour l'équipe, pas pour l'écran)")

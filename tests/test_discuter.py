@@ -26,7 +26,7 @@ def repondre_avec(monkeypatch, d, reponses, **kw):
     """Fait répondre le « modèle » avec ces réponses, dans l'ordre, puis répète la dernière (3 essais au plus)."""
     suite = itertools.chain(reponses, itertools.repeat(reponses[-1]))
     monkeypatch.setattr(discuter, "appeler", lambda consigne, modele, graine: next(suite))
-    return discuter.repondre(d, kw.pop("evenement_id", "EVT-003"), kw.pop("question", "Pourquoi Florame ?"), **kw)
+    return discuter.repondre(d, kw.pop("evenement_id", "EVT-003"), kw.pop("question", "Qu'en penses-tu ?"), **kw)
 
 
 def test_faits_compte_viennent_du_medaillon(d):
@@ -90,7 +90,7 @@ def test_modele_absent(monkeypatch, d):
         raise discuter.ModeleIndisponible("pas d'Ollama")
     monkeypatch.setattr(discuter, "appeler", absent)
     with pytest.raises(discuter.ModeleIndisponible):
-        discuter.repondre(d, "EVT-003", "Pourquoi Florame est en tête ?", "CPT-001")
+        discuter.repondre(d, "EVT-003", "Qu'en penses-tu ?", "CPT-001")
 
 
 def test_reponse_seche_refusee(d):
@@ -177,5 +177,86 @@ def test_format_interne_recopie_refuse(d):
 def test_phrase_au_client_entre_guillemets_permise(monkeypatch, d):
     r = repondre_avec(monkeypatch, d, [{"reponse": "Proposez un point avec son équipe : « Voulez-vous qu'on regarde ensemble "
                                                    "l'origine de la lavande de vos produits ? »"}],
-                      compte_id="CPT-001", question="Qu'est-ce que je propose en fin d'appel ?")
+                      compte_id="CPT-001", question="Une idée de phrase pour lui ?")
     assert r["statut"] == "non_relue"
+
+
+@pytest.mark.parametrize("question, attendu", [
+    ("Pourquoi Florame est en tête ?", "Florame est n°1 sur 5 clients"),
+    ("Quels produits je cite ?", "80 des 231 produits de Florame"),
+    ("C'est quoi la source ?", "Source : Sénat"),
+    ("Qu'est-ce que je propose en fin d'appel ?", "Proposez un point"),
+    ("Que dire s'il hésite ?", "S'il hésite : « Doit-on prévoir"),
+    ("Comment je commence ?", "posez la question : « Souhaitez-vous"),
+    ("Quand est-ce qu'on s'est parlé ?", "le 21/10/2026 (brief gamme visage bio)"),
+    ("Combien de produits sont en exposition possible ?", "0 produit de Florame en exposition possible"),
+    ("Est-ce que ses produits sont non conformes ?", "On ne parle jamais de non-conformité"),
+    ("C'est quoi l'échéance ?", "Pas d'échéance réglementaire"),
+    ("Résume-moi la situation de Florame en une phrase.", "Florame est n°1 sur 5 pour « Lavande"),
+])
+def test_questions_courantes_sans_modele(monkeypatch, d, question, attendu):
+    def interdit(*a):
+        raise AssertionError("une question courante ne passe pas par le modèle")
+    monkeypatch.setattr(discuter, "appeler", interdit)
+    r = discuter.repondre(d, "EVT-003", question, "CPT-001")
+    assert r["statut"] == "donnees" and attendu in r["reponse"]
+
+
+def test_qui_appeler_en_premier_sans_modele(monkeypatch, d):
+    monkeypatch.setattr(discuter, "appeler", lambda *a: (_ for _ in ()).throw(AssertionError("pas de modèle")))
+    r = discuter.repondre(d, "EVT-003", "Qui j'appelle en premier ?")
+    assert r["reponse"].startswith("Dans l'ordre : 1. Florame (80 sur 231), 2. Coslys (9 sur 245)")
+
+
+@pytest.mark.parametrize("question", ["Le prix de la lavande va monter ?", "Pourquoi la lavande est en crise ?", "Qu'en penses-tu ?"])
+def test_questions_libres_vont_au_modele(d, question):
+    assert discuter.reponse_directe(d, "EVT-003", question, "CPT-001") is None
+
+
+def test_ingredients_calcules_par_le_code(d):
+    texte, _ = discuter.reponse_directe(d, "EVT-001", "Quels ingrédients posent problème chez Florame ?", "CPT-001")
+    assert texte.startswith("Chez Florame, les ingrédients visés les plus fréquents") and "162 produits sur 231" in texte
+    assert "linalool" not in texte   # un ancien allergène (indice) n'est pas « un problème »
+
+
+def test_echeance_reglementaire(d):
+    texte, _ = discuter.reponse_directe(d, "EVT-001", "C'est quoi l'échéance ?", "CPT-001")
+    assert texte.startswith("Échéance : 31/07/2028")
+
+
+def test_une_date_en_lettres_reste_une_date():
+    bloc = "Notes du KAM : pas dispo, rappeler le 15/12. Dernier échange : le 27/08/2026."
+    assert discuter.controler("Le client n'est pas disponible, il souhaite être rappelé le 15 décembre 2026.", bloc, []) == ""
+    assert discuter.controler("Je vous appelle après notre échange du 27 août sur les volumes.", bloc, []) == ""
+    assert "date absente" in discuter.controler("Le client souhaite être rappelé le 16 décembre prochain.", bloc, [])
+
+
+@pytest.mark.parametrize("question", ["combien fait 1 plus 1", "C'est quoi la capitale de la France ?", "Combien ?"])
+def test_une_question_vague_hors_sujet_ne_donne_pas_nos_chiffres(question):
+    assert discuter.intention(question, "CPT-001", "Florame", "Lavande : la filière française en crise") is None
+    assert discuter.intention(question, None, "", "Lavande : la filière française en crise") is None
+
+
+@pytest.mark.parametrize("question, attendu", [
+    ("Combien de produits sont en exposition possible ?", "produits"),
+    ("Combien chez Florame ?", "combien"),
+    ("C'est quoi cette crise de la lavande ?", "resume"),
+    ("Qui j'appelle en premier ?", None),
+])
+def test_une_question_vague_sur_le_sujet_reste_courante(question, attendu):
+    assert discuter.intention(question, "CPT-001", "Florame", "Lavande : la filière française en crise") == attendu
+
+
+def test_qui_appeler_au_niveau_evenement():
+    assert discuter.intention("Qui j'appelle en premier ?", None, "", "Lavande : la filière française en crise") == "appeler"
+
+
+@pytest.mark.parametrize("question", ["Il faut qu'il change de fournisseur ?", "Qu'est-ce qu'il doit faire ?", "Il devrait arrêter la lavande ?"])
+def test_un_conseil_au_client_renvoie_au_fait_et_a_la_question(question):
+    assert discuter.intention(question, "CPT-001", "Florame", "Lavande : la filière française en crise") == "conseil"
+
+
+def test_une_date_en_lettres_dans_les_notes_autorise_la_meme_date():
+    bloc = "Notes du KAM : ok lavande FR pr gamme visage, inquiet dispo, rappeler le 15 décembre"
+    assert discuter.controler("Le client est d'accord pour la lavande française. Rappel prévu le 15/12.", bloc, []) == ""
+    assert discuter.controler("Le client est d'accord pour la lavande française. Rappel prévu le 15 décembre.", bloc, []) == ""

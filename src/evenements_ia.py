@@ -46,6 +46,7 @@ CONSIGNE_REFORMULATION = """Tu aides un commercial en parfumerie à comprendre u
 Exemple.
 Événement : Vanille : récolte en baisse à Madagascar
 Ce que le code cherche sur les étiquettes : Vanilla Planifolia Fruit Extract, Vanilla Planifolia Oil
+Plantes cherchées : vanille
 Chez les clients du commercial : 12 produits en exposition probable, chez 3 clients.
 Réponse :
 {{"compris": "Compris : on cherche les produits dont l'étiquette liste un extrait ou une huile de vanille.",
@@ -55,6 +56,8 @@ Réponse :
 Événement : {titre}
 Résumé : {resume}
 Ce que le code cherche sur les étiquettes : {ingredients}
+Plantes cherchées : {plantes}
+Le « compris » nomme chacune des plantes cherchées.
 Chez les clients du commercial : {nb_produits} produits en exposition probable, chez {nb_clients} clients.
 Réponse :"""
 
@@ -96,6 +99,22 @@ def normaliser_entree(texte):
     """La phrase tapée, comparée sans majuscules, espaces en trop, apostrophe typographique ni point final."""
     t = str(texte).lower().replace("’", "'").replace(" ", " ")
     return re.sub(r"\s+", " ", t).strip().rstrip(".!?… ").strip()
+
+
+PLANTES = [("hybrida", "lavandin"), ("intermedia", "lavandin"), ("x lavandula", "lavandin"), ("angustifolia", "lavande fine"),
+           ("officinalis", "lavande fine"), ("latifolia", "lavande aspic"), ("stoechas", "lavande stéchas"),
+           ("lavandula", "lavande"), ("damascena", "rose de Damas"), ("centifolia", "rose centifolia"),
+           ("gallica", "rose gallica")]
+
+
+def plantes(ingredients):
+    """Les noms français des plantes derrière les noms INCI : le modèle ne doit pas oublier le lavandin."""
+    vus = []
+    for i in ingredients:
+        nom = next((fr for latin, fr in PLANTES if latin in i.lower()), None)
+        if nom and nom not in vus:
+            vus.append(nom)
+    return ", ".join(vus) or "voir les ingrédients"
 
 
 def ingredients_cherches(evenement_id, regles, produits, nb=8):
@@ -228,7 +247,7 @@ def generer(modele, rejouer=False, refaire_anciens=False):
         nb_produits, nb_clients = chez_les_clients(evt_id, appels)
         bloc = f"{e['titre']} {e['resume']} {e['source_nom']} {nb_produits} {nb_clients}"
         cles = ["compris", "accroche"]
-        r, motif = demander(CONSIGNE_REFORMULATION.format(titre=e["titre"], resume=e["resume"],
+        r, motif = demander(CONSIGNE_REFORMULATION.format(titre=e["titre"], resume=e["resume"], plantes=plantes(ingredients),
                                                           ingredients=", ".join(ingredients), nb_produits=nb_produits,
                                                           nb_clients=nb_clients), modele,
                             lambda r: controler_champs(r, nombres_autorises(bloc), cles)

@@ -16,6 +16,7 @@ Un texte déjà marqué « valide » ou « rejete » par une personne n'est jama
 """
 import argparse
 import json
+import os
 import re
 import sys
 import urllib.error
@@ -33,9 +34,9 @@ PAR_DEFAUT = ["fait", "question", "relances", "pourquoi_client"]   # les argumen
 PROSPECTS = ["fait", "question"]      # l'app ne montre que les clients : pas besoin du reste pour un prospect
 FIGES = ["valide", "rejete"]          # décidés par une personne : on n'y touche plus
 
-OLLAMA = "http://127.0.0.1:11434/api/generate"
+OLLAMA = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/") + "/api/generate"   # voir .env.example
 MODELE_DEFAUT = "qwen2.5:7b"          # le meilleur au benchmark v0.2 (Abdo) ; llama3.2:3b en secours
-VERSION_CONSIGNE = "v3"              # à changer dès qu'on touche à CONSIGNE : on saura quoi régénérer
+VERSION_CONSIGNE = "v3.2"   # à changer dès qu'on touche à CONSIGNE ; v3.1 : plus de liste globale d'ingrédients ; v3.2 : relances ancrées
 TEMPERATURE = 0.1                     # on veut la même phrase à chaque fois, pas de la créativité
 LONGUEUR_MAX = 450
 # Vocabulaire que le modèle ne doit jamais employer : aucune de ces notions n'est dans les faits.
@@ -48,13 +49,17 @@ NOMBRES = re.compile(r"\d+(?:[.,]\d+)?")
 CONSIGNE = """Tu aides un Key Account Manager (KAM) à préparer l'appel d'un de ses clients. Tu reformules des faits déjà établis.
 
 Règles :
+- Pour chaque produit, ne cite que les ingrédients écrits entre parenthèses après lui, jamais ceux d'un autre produit.
 - N'emploie que les chiffres, les produits et les ingrédients de la liste de faits. N'en invente aucun.
 - Le « fait » cite d'abord un ou deux produits par leur nom et leurs ingrédients visés, puis le nombre de produits
   en exposition probable et le nombre de produits analysés, et finit par « Source : » suivi de la source et de sa date.
 - Un seul chiffre par idée, et dis toujours ce qu'il compte. Ne compte jamais les ingrédients.
 - Les ingrédients visés concernent les produits en exposition probable, jamais ceux en exposition possible.
 - La « question » porte sur le besoin du client, tient en une ligne et finit par « ? ». Jamais sur ses fournisseurs, ses ventes ou ses concurrents.
-- « relances » : 2 questions courtes pour relancer l'échange, chacune finit par « ? ».
+- « relances » : 2 questions courtes pour relancer l'échange, chacune finit par « ? ». Elles sont propres à ce client :
+  la première part d'un des « Angles pour les relances », la seconde du dernier échange ou d'un produit cité.
+  Chaque relance nomme un produit, un ingrédient ou le sujet du dernier échange. Jamais de question passe-partout
+  (« Qui décide… », « Par quel produit commencer… »).
 - « pourquoi_client » : 2 phrases au plus, d'après la relation et les chiffres : pourquoi l'appeler aujourd'hui.
 - N'écris jamais qu'une entreprise doit faire quelque chose, n'invente aucun délai, ne promets rien.
 - Écris « exposition probable », jamais « non conforme », « illégal » ni « interdit ». Vouvoie.
@@ -67,11 +72,11 @@ Exemple. Faits :
 - Source : texte officiel (exemple), 01/03/2026
 - Produits analysés : 4. En exposition probable : 3. En exposition possible : 1.
 - Produits à citer : Crème Douceur (citronnellol, géraniol) ; Lait Fraîcheur (géraniol)
-- Ingrédients visés repérés sur les étiquettes : citronnellol, géraniol
 - Question à poser au client : Compléter l'étiquette ou revoir le parfum ?
+- Angles pour les relances : mise à jour des étiquettes ; reformulation sans l'ingrédient ; calendrier des lancements
 
 Réponse :
-{{"fait": "Votre Crème Douceur liste du citronnellol et du géraniol, des ingrédients visés. 3 de vos 4 produits analysés sont en exposition probable. Source : texte officiel (exemple), 01/03/2026.", "question": "Pour votre Crème Douceur, préférez-vous compléter l'étiquette ou revoir le parfum ?", "relances": ["Qui décide chez vous de l'étiquetage ?", "Par quel produit voulez-vous commencer ?"], "pourquoi_client": "3 de ses 4 produits analysés sont en exposition probable. Le dernier échange date du 02/09/2026, pour un brief gamme corps."}}
+{{"fait": "Votre Crème Douceur liste du citronnellol et du géraniol, des ingrédients visés. 3 de vos 4 produits analysés sont en exposition probable. Source : texte officiel (exemple), 01/03/2026.", "question": "Pour votre Crème Douceur, préférez-vous compléter l'étiquette ou revoir le parfum ?", "relances": ["Faut-il prévoir une version de la Crème Douceur sans géraniol ?", "Le brief gamme corps intègre-t-il déjà les nouvelles étiquettes ?"], "pourquoi_client": "3 de ses 4 produits analysés sont en exposition probable. Le dernier échange date du 02/09/2026, pour un brief gamme corps."}}
 
 À toi. Faits :
 {faits}
@@ -117,9 +122,25 @@ def relation(compte):
     return f"{compte.get('statut', '')}, {taille}, {contact}"
 
 
+ANGLES = {
+    "reglementation": "mise à jour des étiquettes ; reformulation sans l'ingrédient ; calendrier des lancements ; stock d'étiquettes",
+    "matiere_premiere": "origine et traçabilité ; disponibilité et prix de la matière première ; ingrédient de remplacement ; "
+                        "volumes des prochaines productions",
+}
+MOTS_VIDES = {"votre", "vous", "pour", "avec", "dans", "chez", "sans", "plus", "sont", "elle", "quel", "deux", "nouveaux",
+              "nouvelles", "filiere", "francaise", "divisee", "recolte", "client", "classe", "dernier", "echange"}
+PASSE_PARTOUT = re.compile(r"qui d[ée]cide|processus de d[ée]cision|par quel produit|quel produit (souhaitez|voulez)|formulaire", re.I)
+
+
+def ancres(bloc):
+    """Les mots auxquels une relance doit se rattacher : produits, ingrédients, sujet, dernier échange."""
+    lignes = [l for l in bloc.splitlines() if l.startswith(("- Produits à citer", "- Événement", "- Relation"))]
+    return {normaliser(m)[:5] for l in lignes for m in re.findall(r"[A-Za-zÀ-ÿ]{4,}", l.split(":", 1)[-1])
+            if normaliser(m) not in MOTS_VIDES}
+
+
 def faits(appel, produits, evenement, compte=None):
     """Le bloc de faits envoyé au modèle. Rien d'autre ne doit entrer dans le texte."""
-    elements = sorted({e for cellule in produits["elements_directs"] for e in cellule.split("|") if e})
     source = evenement["source_nom"] + (f", {date_fr(evenement['date_publication'])}" if evenement.get("date_publication") else "")
     lignes = [
         f"- Compte : {appel['nom_compte']} ({appel['statut']}, relation fictive pour la démonstration)",
@@ -129,8 +150,8 @@ def faits(appel, produits, evenement, compte=None):
         f"- Produits analysés : {appel['nb_produits_analyses']}. "
         f"En exposition probable : {appel['nb_probable']}. En exposition possible : {appel['nb_possible']}.",
         f"- Produits à citer : {produits_a_citer(produits) or 'aucun'}",
-        f"- Ingrédients visés repérés sur les étiquettes : {', '.join(elements) if elements else 'aucun'}",
         f"- Question à poser au client : {evenement['question_type']}",
+        f"- Angles pour les relances : {ANGLES.get(evenement.get('type', ''), ANGLES['matiere_premiere'])}",
     ]
     if evenement["date_echeance"]:
         lignes.append(f"- Échéance : {date_fr(evenement['date_echeance'])}")
@@ -154,13 +175,15 @@ def vocabulaire_hors_faits(bloc, tous_ingredients):
     return sorted({i for i in tous_ingredients if i and i not in cites}, key=len, reverse=True)
 
 
-def controler(texte, autorises, type_texte="fait", obligatoires=(), hors_faits=()):
+def controler(texte, autorises, type_texte="fait", obligatoires=(), hors_faits=(), mots_ancres=None):
     """Rend le motif de rejet, ou une chaîne vide si le texte est gardé."""
     if not texte or len(texte) > LONGUEUR_MAX:
         return "texte vide ou trop long"
     if INTERDITS.search(texte):
         return "vocabulaire interdit"
-    if OBLIGATIONS.search(texte):
+    # dans une relance, « Doit-on… ? » est une question au client, pas une obligation qu'on lui impose
+    sans_questions = re.sub(r"\b(doit-on|doit-il|doit-elle|devez-vous|faut-il)\b", "", texte, flags=re.I) if type_texte == "relances" else texte
+    if OBLIGATIONS.search(sans_questions):
         return "invente une obligation"
     if DUREES.search(texte):
         return "invente un délai"
@@ -177,6 +200,11 @@ def controler(texte, autorises, type_texte="fait", obligatoires=(), hors_faits=(
         questions = json.loads(texte) if texte.startswith("[") else []
         if len(questions) != 2 or not all(q.strip().endswith("?") for q in questions):
             return "il faut 2 questions de relance qui finissent par « ? »"
+        if any(PASSE_PARTOUT.search(q) for q in questions):
+            return "relance passe-partout"
+        if mots_ancres is not None and not all({normaliser(m)[:5] for m in re.findall(r"[A-Za-zÀ-ÿ]{4,}", q) if normaliser(m) not in MOTS_VIDES} & mots_ancres
+                                                for q in questions):
+            return "relance sans lien avec ce client ou cet événement"
     if type_texte == "fait":
         manquants = [n for n in obligatoires if n not in NOMBRES.findall(texte)]
         if manquants:
@@ -184,10 +212,10 @@ def controler(texte, autorises, type_texte="fait", obligatoires=(), hors_faits=(
     return ""
 
 
-def interroger(consigne, modele):
+def interroger(consigne, modele, graine=7):
     """Un appel au LLM local. Aucune donnée ne sort de la machine."""
     corps = json.dumps({"model": modele, "prompt": consigne, "stream": False, "format": "json",
-                        "options": {"temperature": TEMPERATURE, "seed": 7, "num_predict": 400}}).encode()
+                        "options": {"temperature": TEMPERATURE, "seed": graine, "num_predict": 400}}).encode()
     requete = urllib.request.Request(OLLAMA, data=corps, headers={"Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(requete, timeout=180) as reponse:
@@ -278,6 +306,8 @@ def main(argv=None):
                          help="générer aussi les arguments (par défaut non : le modèle y invente des promesses)")
     options.add_argument("--refaire-anciens", action="store_true",
                          help="refaire les textes écrits avec une ancienne consigne, même ceux déjà relus")
+    options.add_argument("--refaire", action="append", default=[], choices=PAR_DEFAUT,
+                         help="refaire ce type de texte pour tous les appels, même relu (ex. --refaire relances)")
     options.add_argument("--relire", action="store_true", help="relire dans le terminal : o = valide, n = rejete, q = quitter")
     options.add_argument("--rang-max", type=int, default=0,
                          help="avec --relire : seulement les clients de ce rang ou mieux (2 = les textes de la démo d'abord)")
@@ -307,8 +337,14 @@ def main(argv=None):
     if args.refaire_anciens:
         # nouvelle consigne : les textes écrits avec une ancienne consigne sont refaits, même relus
         anciens = deja["version_consigne"] != VERSION_CONSIGNE
-        figees -= {(r.evenement_id, r.compte_id, r.type_texte) for r in deja[anciens].itertuples()}
+        refaits = {(r.evenement_id, r.compte_id, r.type_texte) for r in deja[anciens].itertuples()}
+        figees -= refaits
+        a_relire -= refaits   # sinon un ancien texte en attente est retiré du fichier sans être refait
         garder = garder[garder["version_consigne"] == VERSION_CONSIGNE]
+    if args.refaire:   # ex. --refaire relances : nouvelle consigne pour un seul type de texte
+        figees = {c for c in figees if c[2] not in args.refaire}
+        a_relire = {c for c in a_relire if c[2] not in args.refaire}
+        garder = garder[~garder["type_texte"].isin(args.refaire)]
     types = TYPES if args.arguments else PAR_DEFAUT
 
     faits_decides = {(r.evenement_id, r.compte_id): r.texte for r in deja.itertuples()
@@ -336,9 +372,22 @@ def main(argv=None):
         autorises = nombres_autorises(bloc)
         hors_faits = vocabulaire_hors_faits(bloc, tous_ingredients)
         obligatoires = [str(appel["nb_probable"]), str(appel["nb_produits_analyses"])]
-        textes = reponse_en_textes(interroger(CONSIGNE.format(faits=bloc), args.modele))
+        mots_ancres = ancres(bloc)
+        textes, motifs = {}, {}
+        for graine in (7, 8, 9):   # un texte refusé a droit à deux autres essais, avec une autre graine
+            reponse = reponse_en_textes(interroger(CONSIGNE.format(faits=bloc), args.modele, graine))
+            for type_texte in a_faire:
+                if type_texte in textes:
+                    continue
+                motif = controler(reponse[type_texte], autorises, type_texte, obligatoires, hors_faits, mots_ancres)
+                if motif:
+                    motifs[type_texte] = motif
+                else:
+                    textes[type_texte] = reponse[type_texte]
+            if len(textes) == len(a_faire):
+                break
         for type_texte in a_faire:
-            motif = controler(textes[type_texte], autorises, type_texte, obligatoires, hors_faits)
+            motif = "" if type_texte in textes else motifs[type_texte]
             if motif:
                 rejets.append(f"{cle[0]} {cle[1]} {type_texte} : {motif}")
                 continue

@@ -1,4 +1,5 @@
-# Seuls requirements.txt, src/ et data/03_gold, data/04_mart entrent dans l'image
+# Seuls requirements.txt, src/, data/03_gold, data/04_mart et les phrases
+# prévues des échanges (data/00_sources/echanges) entrent dans l'image
 .git
 .github
 .venv
@@ -6,6 +7,7 @@
 .env
 *.env
 data/00_sources
+!data/00_sources/echanges
 data/01_bronze
 data/02_silver
 notebooks

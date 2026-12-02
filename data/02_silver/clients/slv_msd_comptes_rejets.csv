@@ -1,1 +1,1 @@
-compte_id,nom_compte,statut,groupe,source_groupe,pays,segment,commercial,dernier_contact,fictif,motif_rejet
+compte_id,nom_compte,statut,groupe,source_groupe,pays,segment,commercial,dernier_contact,fictif,potentiel,objet_dernier_contact,motif_rejet

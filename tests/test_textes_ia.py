@@ -1,3 +1,4 @@
+import json
 """Les contrôles qui empêchent un texte inventé d'arriver jusqu'au commercial.
 
 Le LLM n'est pas appelé ici : on teste la préparation des faits et le filtre des réponses.
@@ -47,17 +48,17 @@ def test_le_vocabulaire_interdit_est_refuse(bloc):
 def test_un_texte_vide_ou_trop_long_est_refuse(bloc):
     autorises = textes_ia.nombres_autorises(bloc)
     assert textes_ia.controler("", autorises) == "texte vide ou trop long"
-    assert textes_ia.controler("a" * 401, autorises) == "texte vide ou trop long"
+    assert textes_ia.controler("a" * 451, autorises) == "texte vide ou trop long"
 
 
 def test_une_liste_d_arguments_devient_du_texte():
     textes = textes_ia.reponse_en_textes({"fait": " un  fait ", "question": "et vous ?",
                                           "arguments": ["premier", "second"]})
-    assert textes == {"fait": "un fait", "question": "et vous ?", "arguments": "premier. second."}
+    assert textes == {"fait": "un fait", "question": "et vous ?", "relances": "", "pourquoi_client": "", "arguments": "premier. second."}
 
 
 def test_une_reponse_illisible_ne_fait_pas_tomber_le_script():
-    assert textes_ia.reponse_en_textes({}) == {"fait": "", "question": "", "arguments": ""}
+    assert textes_ia.reponse_en_textes({}) == {"fait": "", "question": "", "relances": "", "pourquoi_client": "", "arguments": ""}
 
 
 def test_une_obligation_inventee_est_refusee(bloc):
@@ -84,3 +85,40 @@ def test_un_fait_sans_les_nombres_de_la_detection_est_refuse(bloc):
     assert "5, 6" in textes_ia.controler("Vos produits sont concernés.", autorises, "fait", ["5", "6"])
     # la question, elle, n'a pas à citer de nombre
     assert textes_ia.controler("Compléter l'étiquette ou revoir le parfum ?", autorises, "question", ["5", "6"]) == ""
+
+
+def test_les_relances_restent_une_liste_de_deux_questions(bloc):
+    textes = textes_ia.reponse_en_textes({"relances": ["Qui décide de l'étiquetage ?", "Par quel produit commencer ?"]})
+    assert json.loads(textes["relances"]) == ["Qui décide de l'étiquetage ?", "Par quel produit commencer ?"]
+    assert textes_ia.controler(textes["relances"], textes_ia.nombres_autorises(bloc), "relances", [], []) == ""
+    assert textes_ia.controler(json.dumps(["Une seule ?"]), set(), "relances", [], [])
+
+
+def test_le_bloc_de_faits_donne_la_relation_et_la_source():
+    compte = {"statut": "client", "classe_ca": "B", "dernier_contact": "2026-10-21", "objet_dernier_contact": "brief visage"}
+    produits = pd.DataFrame({"nom": ["Savon doux", "Huile Lavande"], "elements_directs": ["citron", "citron|lavande"]})
+    bloc = textes_ia.faits(APPEL, produits, EVENEMENT, compte)
+    assert "dernier échange le 21/10/2026 (brief visage)" in bloc
+    assert "Produits à citer : Huile Lavande (lavande, citron) ; Savon doux (citron)" in bloc
+
+
+def test_la_relecture_enregistre_chaque_reponse(tmp_path, monkeypatch):
+    sortie = tmp_path / "textes.csv"
+    monkeypatch.setattr(textes_ia, "SORTIE", sortie)
+    appels = pd.DataFrame({"evenement_id": ["EVT-001", "EVT-001"], "compte_id": ["CPT-001", "CPT-002"],
+                           "nom_compte": ["Florame", "Cattier"], "statut": ["client", "prospect"],
+                           "groupe_appel": ["clients", "prospects"], "rang": ["1", "1"], "nb_probable": ["5", "2"],
+                           "nb_produits_analyses": ["6", "3"], "nb_possible": ["0", "0"]})
+    lire = textes_ia.lire
+    monkeypatch.setattr(textes_ia, "lire", lambda chemin: appels if "liste_appels" in str(chemin) else lire(chemin))
+    lignes = [{"evenement_id": "EVT-001", "compte_id": c, "type_texte": t, "texte": x, "origine": "llm", "modele": "qwen2.5:7b",
+               "date_generation": "2026-12-01", "statut_validation": "a_relire", "relu_par": "", "version_consigne": "v3"}
+              for c, t, x in [("CPT-001", "fait", "Un fait."), ("CPT-001", "relances", '["A ?", "B ?"]'),
+                              ("CPT-002", "fait", "Un autre fait.")]]
+    pd.DataFrame(lignes, columns=textes_ia.COLONNES).to_csv(sortie, index=False)
+    reponses = iter(["JM", "o", "n"])
+    monkeypatch.setattr("builtins.input", lambda _: next(reponses))
+    textes_ia.relire(rang_max=2)    # le prospect n'est pas proposé
+    relu = pd.read_csv(sortie, dtype=str).fillna("")
+    assert relu["statut_validation"].tolist() == ["valide", "rejete", "a_relire"]
+    assert relu["relu_par"].tolist()[:2] == ["JM", "JM"]

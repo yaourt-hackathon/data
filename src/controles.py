@@ -91,6 +91,15 @@ def controler():
             if a["nb_probable"] not in nombres or a["nb_produits_analyses"] not in nombres:
                 perimes.append(f"{r.evenement_id}/{r.compte_id}")
         verifier(not perimes, f"textes du LLM périmés, à régénérer : {len(perimes)} ({', '.join(perimes[:3])})")
+
+    # textes d'événement : une reformulation ou une correction validée qui ne cite plus les chiffres du jour
+    textes_evt = GOLD / "gld_fct_textes_evenement_ia.csv"
+    if textes_evt.exists() and len(appels):
+        from evenements_ia import perime
+        t = lire(textes_evt)
+        t = t[t["statut_validation"] == "valide"]
+        perimes = [f"{r['evenement_id']}/{r['type_texte']}" for _, r in t.iterrows() if perime(r, appels)]
+        verifier(not perimes, f"textes d'événement périmés, à régénérer : {len(perimes)} ({', '.join(perimes[:3])})")
     return erreurs
 
 

@@ -34,7 +34,7 @@ def main(argv=None):
 
     if not SORTIE.exists():
         raise SystemExit(f"Rien à relire : {SORTIE.name} n'existe pas. Lancer d'abord python src/textes_ia.py")
-    textes = lire(SORTIE)
+    textes = lire(SORTIE).reindex(columns=COLONNES, fill_value="")
     appels = lire(GOLD.parent / "04_mart/mrt_liste_appels.csv")
     a_voir = textes.index if args.tout else textes.index[textes["statut_validation"] == "a_relire"]
     if not len(a_voir):

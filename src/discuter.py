@@ -7,6 +7,7 @@ qui ne passe pas les contrôles n'est pas montrée.
 
     python src/discuter.py --evenement EVT-003 --compte CPT-001   discuter d'un client sur un événement
     python src/discuter.py --evenement EVT-003                     discuter de l'événement (quels clients appeler…)
+    python src/discuter.py --sujet "La récolte de rose de Damas…"  saisir un sujet : on cherche l'événement, puis on discute
 
 Hors démo : il faut Ollama qui tourne (OLLAMA_URL, voir .env.example). L'API expose la même chose sur POST /discussion.
 """
@@ -27,6 +28,13 @@ from textes_ia import (INTERDITS, MODELE_DEFAUT, NOMBRES, OBLIGATIONS, OLLAMA, T
                        nombres_autorises, produits_a_citer, relation, vocabulaire_hors_faits)
 
 LONGUEUR_MAX = 700
+# « vous devriez », « il faut » : OBLIGATIONS (textes_ia) ne les voit pas
+SPECULATION = re.compile(r"p[ée]nurie|rupture|flamb[ée]|hausse des prix|prix (vont|va) (monter|augmenter)|manque de|"
+                         r"envol[ée]|explos", re.I)
+PERSONNE = re.compile(r"\b(?i:mme|mlle|m\.|mr|madame|monsieur)\s+[A-ZÉ][a-zé]+")   # aucun nom de personne dans nos données
+TEMPS_RELATIF = re.compile(r"il y a (quelques|deux|trois|\d+)|r[ée]cemment|la semaine derni[èe]re|le mois dernier|\bhier\b|"
+                           r"derni[eè]rement", re.I)
+INJONCTIONS = re.compile(r"\b(devriez|devrions|il faut|il faudrait|il faudra|vous faut)\b", re.I)
 NB_HISTORIQUE = 3          # on rappelle au modèle les 3 derniers échanges, pas plus
 NE_SAIT_PAS = "Je n'ai pas cette information dans nos données."
 
@@ -140,17 +148,26 @@ def faits_evenement(d, evenement_id):
     return "\n".join(lignes)
 
 
-def controler(reponse, bloc, hors_faits):
+def controler(reponse, bloc, hors_faits, min_mots=6):
     """Rend le motif de rejet, ou une chaîne vide. Mêmes garde-fous que textes_ia.py, adaptés à une réponse libre."""
     if not reponse or len(reponse) > LONGUEUR_MAX:
         return "réponse vide ou trop longue"
-    if reponse != NE_SAIT_PAS and len(reponse.split()) < 6:
+    if reponse != NE_SAIT_PAS and len(reponse.split()) < min_mots:
         return "réponse trop courte, sans justification"
     if INTERDITS.search(re.sub(r"pas une interdiction", "", reponse, flags=re.I)):
         return "vocabulaire interdit"
     # « obligation d'étiquetage » est dans la source de EVT-001 : un mot des faits n'est pas inventé
     if any(normaliser(m.group(0)) not in normaliser(bloc) for m in OBLIGATIONS.finditer(reponse)):
         return "invente une obligation"
+    if INJONCTIONS.search(reponse):
+        return "dit au client ce qu'il doit faire"
+    # « pénurie » quand la source parle de prix qui s'effondrent : la spéculation de marché doit venir de la source
+    if any(normaliser(m.group(0)) not in normaliser(bloc) for m in SPECULATION.finditer(reponse)):
+        return "spécule sur le marché sans source"
+    if PERSONNE.search(reponse):
+        return "invente une personne"
+    if TEMPS_RELATIF.search(reponse):   # « récemment » quand le dernier échange date de 6 semaines : on donne la date
+        return "temps relatif inventé : donner la date"
     inventes = sorted(set(NOMBRES.findall(reponse.replace(" ", " "))) - nombres_autorises(bloc))
     if inventes:
         return f"chiffre absent des faits : {', '.join(inventes)}"
@@ -232,15 +249,128 @@ def repondre(d, evenement_id, question, compte_id=None, historique=(), modele=MO
     return resultat
 
 
+# ---- Saisir un sujet : le code trouve l'événement, l'IA reformule, puis on discute sur l'événement choisi ----
+
+PRECIS = 5   # un événement à 5 ingrédients ou moins vise une matière précise
+TITRE_VIDES = {"filiere", "francaise", "crise", "recolte", "bulgare", "divisee", "nouveaux", "nouvelles", "etiqueter"}
+CONSIGNE_SUJET = """Un Key Account Manager (KAM) vient de saisir un sujet.
+Écris une seule phrase qui commence par « Compris : » et dit ce qu'il veut suivre (la matière, l'événement).
+- Aucun chiffre : les chiffres sont donnés à part, par le code.
+- Le sujet n'est pas vérifié : n'en reprends pas les affirmations comme vraies (« vous voulez suivre… », pas « la récolte a baissé »).
+- Ne parle jamais de non-conformité, d'interdiction ou de sanction. Vouvoie le KAM. En français.
+
+Réponds en JSON : {{"compris": "Compris : ..."}}
+
+Sujet saisi : {sujet}
+Événements de nos données qui le couvrent : {titres}"""
+
+
+def mots_cles(d):
+    """Pour chaque événement : ses ingrédients (spécifiques) et les mots de son titre (en secours)."""
+    cles = {}
+    for e, ev in d["evenements"].iterrows():
+        imp = d["impact"][d["impact"]["evenement_id"] == e]
+        elements = {normaliser(x) for c in pd.concat([imp["elements_directs"], imp["elements_indices"]])
+                    for x in c.split("|") if x and "sans espece" not in normaliser(x)}
+        # singulier : « allergène » comme « allergènes » (present() accepte le s final)
+        titre = {m.removesuffix("s") for m in re.findall(r"[a-z]{5,}", normaliser(ev["titre"])) if m not in TITRE_VIDES}
+        cles[e] = (elements, titre)
+    return cles
+
+
+def trouver_evenements(d, texte):
+    """Les événements que couvre le sujet saisi, les plus précis d'abord. Le code décide, pas le modèle."""
+    t = normaliser(texte)
+    present = lambda m: re.search(r"(?<![a-z])" + re.escape(m) + r"s?(?![a-z])", t)
+    trouves = []
+    for e, (elements, titre) in mots_cles(d).items():
+        par_ingredient = [m for m in elements if present(m)]
+        par_titre = [m for m in titre if present(m)]
+        if par_ingredient or par_titre:
+            precis = len(elements) <= PRECIS   # lavande, rose : peu d'ingrédients ; allergènes : 58
+            score = (len(max(par_ingredient, key=len)) if par_ingredient else 0, len(par_titre))
+            trouves.append((score, precis, bool(par_titre), e))
+    if any(sc[0] for sc, *_ in trouves):   # un ingrédient trouvé : on ignore les rapprochements par le titre seul
+        trouves = [x for x in trouves if x[0][0]]
+    if any(precis for _, precis, *_ in trouves):
+        # un événement précis correspond : l'événement large ne reste que si le sujet le nomme (« allergènes », « parfum »)
+        trouves = [x for x in trouves if x[1] or x[2]]
+    return [e for *_, e in sorted(trouves, key=lambda x: (x[1], x[0]), reverse=True)]
+
+
+def resume_evenement(d, e):
+    ev = d["evenements"].loc[e]
+    a = d["appels"][(d["appels"]["evenement_id"] == e) & (d["appels"]["groupe_appel"] == "clients")]
+    nb = sum(a["nb_probable"].astype(int))
+    source = ev["source_nom"] + (f", {date_fr(ev['date_publication'])}" if ev["date_publication"] else "")
+    return {"evenement_id": e, "titre": ev["titre"], "nb_produits": nb, "nb_clients": len(a),
+            "source_nom": ev["source_nom"], "source_url": ev["source_url"],
+            "ligne": f"{ev['titre']} (source : {source}) : {nb} produits en exposition probable chez {len(a)} clients. "
+                     f"Ce qui change : {ev['resume']}"}
+
+
+def saisir_sujet(d, texte, modele=MODELE_DEFAUT):
+    """Le sujet tapé par le commercial -> les événements trouvés et un « Compris » contrôlé, ou « pas encore dans nos données »."""
+    texte = texte.strip()
+    trouves = [resume_evenement(d, e) for e in trouver_evenements(d, texte)][:3]
+    resultat = {"sujet": texte, "evenements": [{k: v for k, v in r.items() if k != "ligne"} for r in trouves],
+                "modele": modele, "motif": ""}
+    if not trouves:
+        resultat |= {"statut": "inconnu", "reponse": "Ce sujet n'est pas encore dans nos données : aucune règle de détection ne le couvre. "
+                     "Il faut d'abord une règle vérifiée par une personne, avec sa source."}
+        journaliser({"evenement_id": "", "compte_id": "", "question": texte, "reponse": resultat["reponse"],
+                     "statut": "sujet_inconnu", "motif": "", "modele": ""})
+        return resultat
+
+    titres = " ; ".join(f"« {r['titre']} »" for r in trouves)
+    bloc = f"- Sujet saisi : {texte}\n- Événements : {titres}"   # seuls chiffres permis : ceux du sujet tapé
+    hors_faits = vocabulaire_hors_faits(bloc, ingredients_connus(d["impact"]))
+    motif = ""
+    for graine in (7, 8):
+        compris = re.sub(r"\s+", " ", str(appeler(CONSIGNE_SUJET.format(sujet=texte, titres=titres), modele, graine)
+                                         .get("compris", ""))).strip()
+        motif = controler(compris, bloc, hors_faits) or ("" if compris.startswith("Compris") else "ne commence pas par « Compris »")
+        if not motif and len(re.findall(r"[.!?](\s|$)", compris)) <= 1:
+            break
+        motif = motif or "plus d'une phrase"
+    else:
+        compris = "Compris : voici ce que nos données disent de ce sujet."
+    # les chiffres et la question viennent du code : pas de chiffre juste au mauvais endroit
+    choix = " ; ".join(f"« {r['titre']} » : {r['nb_produits']} produits en exposition probable chez {r['nb_clients']} clients"
+                       for r in trouves)
+    texte_ia = f"{compris} Dans nos données : {choix}." + (" Lequel voulez-vous ?" if len(trouves) > 1 else "")
+    resultat["compris"] = compris
+    resultat |= {"statut": "trouve", "reponse": texte_ia, "motif": motif if motif else ""}
+    journaliser({"evenement_id": "|".join(r["evenement_id"] for r in trouves), "compte_id": "", "question": texte,
+                 "reponse": texte_ia, "statut": "sujet_trouve", "motif": resultat["motif"], "modele": modele})
+    return resultat
+
+
 def main(argv=None):
     options = argparse.ArgumentParser(description="Discuter avec le LLM local, à partir du médaillon")
-    options.add_argument("--evenement", required=True, help="ex. EVT-003")
+    options.add_argument("--evenement", default=None, help="ex. EVT-003")
+    options.add_argument("--sujet", default=None, help="un sujet saisi : on cherche l'événement, puis on discute")
     options.add_argument("--compte", default=None, help="ex. CPT-001 ; sans compte, on parle de l'événement")
     options.add_argument("--modele", default=MODELE_DEFAUT)
     options.add_argument("--details", action="store_true", help="afficher le motif quand une réponse est refusée")
     args = options.parse_args(argv)
 
     d = donnees()
+    if args.sujet:
+        try:
+            r = saisir_sujet(d, args.sujet, args.modele)
+        except ModeleIndisponible as erreur:
+            raise SystemExit(f"ERREUR : {erreur}.\nOuvrir l'application Ollama, puis : ollama pull {args.modele}")
+        print(f"Vous > {args.sujet}\nIA   > {r['reponse']}\n")
+        if r["statut"] == "inconnu":
+            return 0
+        for i, e in enumerate(r["evenements"], 1):
+            print(f"  {i}. {e['titre']} ({e['nb_produits']} produits chez {e['nb_clients']} clients)")
+        choix = input("\nVotre choix (numéro) > ").strip() if len(r["evenements"]) > 1 else "1"
+        args.evenement = r["evenements"][int(choix) - 1 if choix.isdigit() and 0 < int(choix) <= len(r["evenements"]) else 0]["evenement_id"]
+        print()
+    if not args.evenement:
+        raise SystemExit("ERREUR : donner --evenement ou --sujet")
     evenement_id, compte_id = args.evenement.upper(), args.compte.upper() if args.compte else None
     try:
         bloc = faits_compte(d, evenement_id, compte_id) if compte_id else faits_evenement(d, evenement_id)

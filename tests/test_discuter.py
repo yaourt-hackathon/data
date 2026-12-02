@@ -95,3 +95,52 @@ def test_modele_absent(monkeypatch, d):
 def test_reponse_seche_refusee(d):
     bloc = discuter.faits_evenement(d, "EVT-003")
     assert "trop courte" in discuter.controler("Florame en premier.", bloc, [])
+
+
+@pytest.mark.parametrize("texte, attendus", [
+    ("La récolte de rose de Damas en Bulgarie a été divisée par deux en 2025.", ["EVT-006", "EVT-004"]),
+    ("Les prix de la lavande fine montent", ["EVT-005", "EVT-003"]),
+    ("la lavande", ["EVT-003"]),
+    ("nouveaux allergènes de parfum", ["EVT-001"]),
+    ("geraniol", ["EVT-001"]),
+    ("la rose devient un allergène à étiqueter", ["EVT-004", "EVT-001"]),
+    ("Le prix de la vanille explose", []),
+])
+def test_trouver_evenements(d, texte, attendus):
+    assert discuter.trouver_evenements(d, texte) == attendus
+
+
+def test_sujet_inconnu_sans_modele(monkeypatch, d):
+    def interdit(*a):
+        raise AssertionError("le modèle ne doit pas être appelé pour un sujet inconnu")
+    monkeypatch.setattr(discuter, "appeler", interdit)
+    r = discuter.saisir_sujet(d, "Le prix de la vanille explose")
+    assert r["statut"] == "inconnu" and r["evenements"] == [] and "pas encore dans nos données" in r["reponse"]
+
+
+def test_sujet_trouve_compris(monkeypatch, d):
+    monkeypatch.setattr(discuter, "appeler", lambda c, m, g: {"compris": "Compris : vous voulez suivre la récolte de rose de Damas."})
+    r = discuter.saisir_sujet(d, "La récolte de rose de Damas a été divisée par deux.")
+    assert r["statut"] == "trouve" and r["motif"] == ""
+    assert [e["evenement_id"] for e in r["evenements"]] == ["EVT-006", "EVT-004"]
+    # les chiffres viennent du code, chacun à côté de son événement
+    assert "« Rose de Damas : la récolte bulgare divisée par deux » : 33 produits" in r["reponse"]
+    assert r["reponse"].endswith("Lequel voulez-vous ?")
+
+
+def test_sujet_compris_avec_chiffre_refuse(monkeypatch, d):
+    monkeypatch.setattr(discuter, "appeler", lambda c, m, g: {"compris": "Compris : la rose de Damas, avec 56 produits touchés."})
+    r = discuter.saisir_sujet(d, "La récolte de rose de Damas a été divisée par deux.")
+    assert r["motif"] and r["compris"].startswith("Compris : voici")
+
+
+def test_sujet_phrase_refusee_remplacee_par_le_code(monkeypatch, d):
+    monkeypatch.setattr(discuter, "appeler", lambda c, m, g: {"compris": "Compris : la récolte a baissé, ces produits sont non conformes."})
+    r = discuter.saisir_sujet(d, "La récolte de rose de Damas a été divisée par deux.")
+    assert r["statut"] == "trouve" and r["motif"]
+    assert "non conformes" not in r["reponse"] and "Lequel voulez-vous ?" in r["reponse"]
+
+
+def test_penurie_refusee_quand_la_source_dit_l_inverse(d):
+    bloc = discuter.faits_compte(d, "EVT-003", "CPT-001")
+    assert "spécule" in discuter.controler("Il y a un risque de pénurie de lavande pour vos produits.", bloc, [])

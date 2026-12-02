@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # discuter.py importe commun et textes_ia directement
 import discuter  # noqa: E402
+import assistant  # noqa: E402
 
 RACINE = Path(__file__).resolve().parent.parent
 MART = RACINE / "data/04_mart/mrt_notedetete_fct_exposition_marque.csv"
@@ -273,6 +274,96 @@ class ReponseDiscussion(BaseModel):
     source_url: str
     modele: str
     avertissement: str = Field("Réponse générée en direct à partir de nos données, non relue.")
+
+
+class DemandeSujet(BaseModel):
+    texte: str = Field(..., min_length=2, max_length=300,
+                       examples=["La récolte de rose de Damas en Bulgarie a été divisée par deux en 2025."])
+
+
+class EvenementTrouve(BaseModel):
+    evenement_id: str = Field(..., examples=["EVT-006"])
+    titre: str
+    nb_produits: int = Field(..., description="Produits en exposition probable chez les clients")
+    nb_clients: int
+    source_nom: str
+    source_url: str
+
+
+class ReponseSujet(BaseModel):
+    sujet: str
+    statut: Literal["trouve", "inconnu"] = Field(..., description="inconnu : aucun événement de nos données ne couvre ce sujet")
+    reponse: str = Field(..., examples=["Compris : vous voulez suivre la récolte de rose de Damas. Dans nos données : …"])
+    compris: str = Field("", description="La phrase de l'IA seule ; le reste de reponse (chiffres, question) est écrit par le code")
+    evenements: list[EvenementTrouve] = Field([], description="Les événements trouvés, le plus précis d'abord. "
+                                                              "Plusieurs : l'app propose un bouton par événement, puis POST /discussion")
+    modele: str
+    motif: str = Field("", description="Pourquoi la phrase du modèle a été remplacée par celle du code (pour l'équipe)")
+    avertissement: str = Field("Réponse générée en direct à partir de nos données, non relue.")
+
+
+AVERTISSEMENT = "Ce qui est marqué ia_non_relue est généré en direct à partir de nos données, non relu."
+Origine = Literal["relu", "ia_non_relue", "code"]
+
+
+class DemandeAppel(BaseModel):
+    evenement_id: str = Field(..., examples=["EVT-003"])
+    compte_id: str = Field(..., examples=["CPT-001"])
+
+
+class EtapeAppel(BaseModel):
+    etape: str = Field(..., examples=["Accroche"])
+    texte: str
+    origine: Origine = Field(..., description="relu : écrit par l'IA et relu ; ia_non_relue : écrit en direct ; "
+                                              "code : la phrase de l'IA a été refusée, le code l'a écrite")
+
+
+class Preparation(BaseModel):
+    evenement_id: str
+    compte_id: str
+    nom_compte: str
+    etapes: list[EtapeAppel] = Field(..., description="Accroche, le fait, la question, les relances, la prochaine étape")
+    source_nom: str
+    source_url: str
+    modele: str
+    motifs: dict[str, str] = Field({}, description="Pour l'équipe : pourquoi une phrase de l'IA a été remplacée")
+    avertissement: str = AVERTISSEMENT
+
+
+class DemandeAjuster(DemandeAppel):
+    texte: str = Field(..., min_length=5, max_length=600, description="La phrase à ajuster (le fait, la question…)")
+    consigne: Literal["plus_court", "plus_direct", "plus_doux", "libre"] = "plus_court"
+    precision: str = Field("", max_length=150, description="Avec « libre » : ce que le commercial veut changer",
+                           examples=["Mentionne le brief gamme visage"])
+
+
+class Ajustement(BaseModel):
+    evenement_id: str
+    compte_id: str
+    consigne: str
+    texte_origine: str
+    texte: str = Field(..., description="La nouvelle phrase ; refusée : la phrase d'origine, inchangée")
+    statut: Literal["non_relue", "refusee"]
+    motif: str = ""
+    modele: str
+    avertissement: str = AVERTISSEMENT
+
+
+class DemandeCompteRendu(DemandeAppel):
+    notes: str = Field(..., min_length=3, max_length=1000, examples=["ok lavande FR pr gamme visage, veut une propale, rappeler après le salon"])
+
+
+class CompteRendu(BaseModel):
+    evenement_id: str
+    compte_id: str
+    notes: str
+    compte_rendu: str
+    prochaine_action: str = Field("", description="Vide si l'IA n'a pas pu la proposer")
+    origine: dict[str, Origine]
+    ecrit_dans_crm: bool = Field(False, description="Toujours faux : rien n'est écrit dans Pegasus, le commercial copie s'il veut")
+    modele: str
+    motifs: dict[str, str] = {}
+    avertissement: str = AVERTISSEMENT
 
 
 class EtatDiscussion(BaseModel):
@@ -589,3 +680,54 @@ def discussion(demande: DemandeDiscussion):
         raise HTTPException(status_code=404, detail=str(erreur).strip("'\""))
     except discuter.ModeleIndisponible as erreur:
         raise HTTPException(status_code=503, detail=f"Discussion indisponible : {erreur}")
+
+
+@app.post("/discussion/sujet", tags=["Discussion (prototype)"], response_model=ReponseSujet,
+          responses={503: ERREURS_DISCUSSION[503]})
+def discussion_sujet(demande: DemandeSujet):
+    """« Saisir un sujet » en direct : le code cherche les événements de nos données qui couvrent ce sujet,
+    le LLM écrit le « Compris : … » et demande lequel s'il y en a plusieurs. Ensuite, la discussion continue
+    sur l'événement choisi avec POST /discussion. Un sujet absent de nos données n'est pas inventé : statut « inconnu »."""
+    for chemin in (APPELS, EVENEMENTS, COMPTES, TEXTES_IA):
+        lire(chemin)
+    try:
+        return discuter.saisir_sujet(discuter.donnees(), demande.texte)
+    except discuter.ModeleIndisponible as erreur:
+        raise HTTPException(status_code=503, detail=f"Discussion indisponible : {erreur}")
+
+
+ERREURS_ASSISTANT = {404: ERREURS_DISCUSSION[404], 503: ERREURS_DISCUSSION[503]}
+
+
+def assistant_appel(fonction, demande, *args):
+    """Même garde pour les 3 gestes : données présentes, compte dans la liste, modèle joignable."""
+    for chemin in (APPELS, EVENEMENTS, COMPTES, TEXTES_IA):
+        lire(chemin)
+    try:
+        return fonction(discuter.donnees(), demande.evenement_id.upper(), demande.compte_id.upper(), *args)
+    except KeyError as erreur:
+        raise HTTPException(status_code=404, detail=str(erreur).strip("'\""))
+    except ValueError as erreur:
+        raise HTTPException(status_code=422, detail=str(erreur))
+    except discuter.ModeleIndisponible as erreur:
+        raise HTTPException(status_code=503, detail=f"Assistant indisponible : {erreur}")
+
+
+@app.post("/assistant/preparer", tags=["Assistant d'appel (prototype)"], response_model=Preparation, responses=ERREURS_ASSISTANT)
+def assistant_preparer(demande: DemandeAppel):
+    """« Préparer mon appel » : le déroulé de l'appel. Le fait, la question et les relances déjà relus sont repris tels quels ;
+    l'IA n'écrit que l'accroche et la prochaine étape."""
+    return assistant_appel(assistant.preparer, demande)
+
+
+@app.post("/assistant/ajuster", tags=["Assistant d'appel (prototype)"], response_model=Ajustement, responses=ERREURS_ASSISTANT)
+def assistant_ajuster(demande: DemandeAjuster):
+    """« Modifier » : plus court, plus direct, plus doux, ou une consigne libre. Les chiffres et la source sont gardés ;
+    si la nouvelle phrase ne passe pas les contrôles, on rend la phrase d'origine."""
+    return assistant_appel(assistant.ajuster, demande, demande.texte, demande.consigne, demande.precision)
+
+
+@app.post("/assistant/compte-rendu", tags=["Assistant d'appel (prototype)"], response_model=CompteRendu, responses=ERREURS_ASSISTANT)
+def assistant_compte_rendu(demande: DemandeCompteRendu):
+    """« Après l'appel » : les notes en vrac deviennent un compte rendu et une prochaine action. Rien n'est écrit dans le CRM."""
+    return assistant_appel(assistant.compte_rendu, demande, demande.notes)

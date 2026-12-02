@@ -83,7 +83,23 @@ def test_chaque_echange_est_journalise(client, monkeypatch):
 def test_routes_existantes_inchangees(client):
     """La règle de livraison : on ajoute, on ne retire rien."""
     chemins = client.get("/openapi.json").json()["paths"]
-    for route in ["/health", "/evenements", "/evenements/{evenement_id}/appels", "/comptes/{compte_id}",
+    for route in ["/discussion/sujet", "/health", "/evenements", "/evenements/{evenement_id}/appels", "/comptes/{compte_id}",
                   "/evenements/{evenement_id}/textes", "/echanges", "/marques", "/exposition"]:
         assert route in chemins
     assert set(client.get("/health").json()) == {"status", "factice", "mart_present", "gold_present", "appels_present"}
+
+
+def test_saisir_un_sujet(client, monkeypatch):
+    monkeypatch.setattr(discuter, "appeler", lambda c, m, g: {"compris": "Compris : vous voulez suivre la récolte de rose de Damas."})
+    r = client.post("/discussion/sujet", json={"texte": "La récolte de rose de Damas en Bulgarie a été divisée par deux en 2025."})
+    assert r.status_code == 200
+    j = r.json()
+    assert j["statut"] == "trouve" and [e["evenement_id"] for e in j["evenements"]] == ["EVT-006", "EVT-004"]
+    assert all(e["nb_produits"] > 0 and e["source_nom"] for e in j["evenements"])
+
+
+def test_saisir_un_sujet_inconnu(client):
+    r = client.post("/discussion/sujet", json={"texte": "Le prix de la vanille explose"})
+    assert r.status_code == 200 and r.json()["statut"] == "inconnu"
+    j = pd.read_csv(discuter.JOURNAL, dtype=str).fillna("")
+    assert j.loc[0, "statut"] == "sujet_inconnu"

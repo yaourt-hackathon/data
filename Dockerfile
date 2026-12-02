@@ -15,6 +15,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY src/ src/
 COPY data/03_gold/ data/03_gold/
 COPY data/04_mart/ data/04_mart/
+COPY data/00_sources/echanges/ data/00_sources/echanges/
 
 USER nobody
 EXPOSE 8000

@@ -13,6 +13,58 @@ URL-9ac10aef170c,cattier,Carte-cadeau Cattier,sans_ingredients
 3283950011044,cattier,Argile blanche surfine - Vrac,sans_ingredients
 3283950011020,cattier,Argile verte concassée - Vrac,sans_ingredients
 3283950911368,cattier,Beurre de Karité - Sans parfum - Petit format,moins_de_4_ingredients
+URL-babf2f3a538a,centifolia,Rhapontic,texte_trop_court
+URL-f12511c98552,centifolia,Cire émulsionnante,moins_de_4_ingredients
+URL-6c312303a259,centifolia,Glycérine végétale,texte_trop_court
+URL-e011e9171c0f,centifolia,Vitamine E,moins_de_4_ingredients
+URL-bdb36f13af6e,centifolia,Gomme Guar,texte_trop_court
+URL-144b8b478957,centifolia,Flacon en verre 30ml avec pompe spray,texte_trop_court
+URL-edbecf314780,centifolia,Pot 15ml avec couvercle et opercule,texte_trop_court
+URL-215ad2433c31,centifolia,Trousse trio matifiante Fraîcheur de thé,texte_trop_court
+URL-778602cae740,centifolia,Je colore mes cheveux au naturel,texte_trop_court
+URL-55876647fe1b,centifolia,Glycérine végétale bio,texte_trop_court
+URL-aa1fd98b7c8a,centifolia,Beurre de karité,moins_de_4_ingredients
+URL-2585e8f717ec,centifolia,Flacon verre avec capsule 50ml,texte_trop_court
+URL-f956e6906150,centifolia,Huile végétale vierge biologique d'Abricot,moins_de_4_ingredients
+URL-af9f5bc389db,centifolia,Huile végétale vierge biologique d'Amande douce,moins_de_4_ingredients
+URL-933a7d3d202e,centifolia,Huile végétale vierge biologique d'Argan,moins_de_4_ingredients
+URL-b82d9451a1af,centifolia,Huile végétale vierge biologique de Jojoba,moins_de_4_ingredients
+URL-4f05e4150da7,centifolia,Flacon verre ambré avec codigouttes 30ml,texte_trop_court
+URL-7ecef0b55cab,centifolia,Flacon verre avec bouchon 30ml,texte_trop_court
+URL-39ed11ec025c,centifolia,Huile végétale vierge biologique d'Avocat,texte_trop_court
+URL-440874d1fd60,centifolia,Huile végétale vierge biologique de Nigelle,moins_de_4_ingredients
+URL-f711cfa84260,centifolia,Huile végétale vierge biologique de Ricin,moins_de_4_ingredients
+URL-023e4ed0e7ee,centifolia,Huile de soin Arnica BIO,moins_de_4_ingredients
+URL-d69579bff1ca,centifolia,Actif booster d'hydratation naturel,texte_trop_court
+URL-985cb91b7135,centifolia,Cire de Carnauba,texte_trop_court
+URL-ff5ca0a649e2,centifolia,Gomme Xanthane,texte_trop_court
+URL-1ed174a445da,centifolia,Flacon verre ambré avec codigouttes 100ml,texte_trop_court
+URL-7b83ce224124,centifolia,Flacon verre avec pompe spray argent 15ml,texte_trop_court
+URL-d26828d0056b,centifolia,Coffret Nectar Doré,texte_trop_court
+URL-3c82ddfb78b4,centifolia,Routine Douceur,texte_trop_court
+URL-a959094afb42,centifolia,Routine Essentiel corps,texte_trop_court
+URL-5acc6a2811c5,centifolia,Kit de 3 lingettes lavables bébé,texte_trop_court
+URL-bee7e3cda59b,centifolia,Je fais mes cosmétiques naturels,texte_trop_court
+URL-1e6bc5eda901,centifolia,Trousse routine anti-âge Lys Active,texte_trop_court
+URL-941228be3bfe,centifolia,Trousse trio anti-âge Lys Active,texte_trop_court
+URL-87011673948a,centifolia,Trousse trio Sublime Brillance,texte_trop_court
+URL-8ea2d331e7b1,centifolia,Trousse trio Volume Absolu,texte_trop_court
+URL-8c56fd6d944e,centifolia,Trousse routine peaux atopiques,texte_trop_court
+URL-52aed7c98450,centifolia,Cracker duo hydratation visage essentiel,texte_trop_court
+URL-a2cc6424bf4d,centifolia,Shampoing sec sans rinçage grenade,texte_trop_court
+URL-a6a1fdf3149f,centifolia,Routine Bouclier couleur,texte_trop_court
+3538396152609,coslys,Shampooing douche pamplemousse 1L,doublon_version_plus_recente_gardee
+3538396701005,coslys,Bain de bouche,doublon_version_plus_recente_gardee
+URL-2fba9cf8e197,coslys,Pompe bidon 5L,sans_ingredients
+URL-37ab8fc8aef8,coslys,Pompe 1L,sans_ingredients
+URL-76946de8a762,coslys,Soin des cheveux et coloration au naturel,sans_ingredients
+3538396885002,coslys,Trousse soins essentiels bébé,sans_ingredients
+URL-5a54a79cd5a9,coslys,"Trousse de toilette vide 21,5 x 25cm",sans_ingredients
+3538396160000,coslys,Trousse kératine coffret soin capillaire,moins_de_4_ingredients
+3538396402001,coslys,Trousse trio soins nutrition,sans_ingredients
+URL-b082bb0c1b35,coslys,"Trousse plate vide 24x18,5cm",sans_ingredients
+URL-5d26f5699cff,coslys,Brosse cuir chevelu,sans_ingredients
+URL-c10071964d15,coslys,Gobelet pour brosse à dents 30cl,sans_ingredients
 URL-bab504f1760b,florame,Déodorant Bille Fleur d'Amandier,sans_ingredients
 URL-e8ecd53eafe4,florame,Déodorant Bille Peaux Sensibles,sans_ingredients
 URL-af26e222b813,florame,Déodorant Crème Fleur d'Amandier,sans_ingredients
@@ -457,6 +509,32 @@ URL-286d16a070d9,florame,Brosse Massante Cuir chevelu,sans_ingredients
 3516170020498,florame,Huile Essentielle de Lavande Fine Biologique,moins_de_4_ingredients
 3516170020429,florame,Huile Essentielle de Citron Zeste (expressé) Biologique,moins_de_4_ingredients
 3516170029675,florame,Huile Végétale de Coco Bio,moins_de_4_ingredients
+URL-bc498b163c85,lamazuna,Pot en verre - couvercle ajouré Pour transporter et sécher vos solides,sans_ingredients
+URL-01245d4e74c1,lamazuna,Cup menstruelle - Taille 2 Taille 2,sans_ingredients
+URL-9fc35261fd8b,lamazuna,Cup menstruelle - Taille 1 Taille 1,sans_ingredients
+URL-f2fc7484c5d9,lamazuna,Recharge 3 têtes de brosse à dents - Souple pour un brossage de dents écologique,sans_ingredients
+URL-01bbad7ed037,lamazuna,Recharge 3 têtes de brosse à dents - Medium pour un brossage tonique et durable,sans_ingredients
+URL-a29a1ac35de4,lamazuna,Coffret 10 lingettes démaquillantes lavables et leur filet de lavage,sans_ingredients
+URL-b3d6cd59e95f,lamazuna,Rasoir de sûreté En bois de chêne,sans_ingredients
+URL-0c6aae93cb1f,lamazuna,Lames pour rasoir de sûreté Pour notre rasoir rechargeable,sans_ingredients
+URL-2b50f867cc21,lamazuna,Kit Rasoir de sûreté et 10 lames,sans_ingredients
+URL-b0cf8da6aeb9,lamazuna,Oriculi biosourcé en 5 couleurs différentes,sans_ingredients
+URL-08096af82ed8,lamazuna,Coffret 10 lingettes démaquillantes lavables aux motifs dorés et son filet de lavage,sans_ingredients
+URL-0f881c43ef91,lamazuna,Galet exfoliant naturel Visage et Corps,sans_ingredients
+URL-194b33f0f46f,lamazuna,Recharge 3 têtes de brosse à dents - Extra-souple pour les gencives sensibles,sans_ingredients
+URL-121950146a40,lamazuna,Oriculi en bois Fabriqué en France,sans_ingredients
+URL-12b2ecfff76f,lamazuna,Boîte en inox 100% française 100% française,sans_ingredients
+URL-bc1eee9cdbc2,lamazuna,Le filet anti gaspi Pour utiliser les bouts de savon,sans_ingredients
+URL-01fe399782a9,lamazuna,Le pot en verre Idéal pour les pastilles de dentifrices,sans_ingredients
+URL-58bb25a54575,lamazuna,Porte-savon magnétique Pour prolonger la durée de tous vos solides,sans_ingredients
+URL-84f04ad47b5b,lamazuna,Boîte de transport la Baroudeuse,sans_ingredients
+URL-6fe7cf6602d8,lamazuna,Boîte de transport la Voyageuse,sans_ingredients
+URL-75e25be2ad84,lamazuna,Brosse à dents extra souple rechargeable Pour les gencives sensibles,sans_ingredients
+URL-3e309805f04f,lamazuna,Brosse à dents souple rechargeable pour un brossage efficace,sans_ingredients
+URL-05973d03d2f1,lamazuna,Déclic - Brosse à dents medium rechargeable Pour un brossage ferme,sans_ingredients
+URL-f4078e75d5af,lamazuna,Déclic - Brosse à dents rechargeable enfant Extra-souple dès 7 ans,sans_ingredients
+URL-305fa0eeab81,lamazuna,Recharge 3 têtes brosse à dents enfant Poils extra-souples dès 7 ans,sans_ingredients
+URL-2395a46388f4,lamazuna,Manche de Brosse à dents Choisissez votre couleur,sans_ingredients
 URL-1cd2373fce5b,le-petit-olivier,Trousse Essentiels Douceur - Visage & Corps,texte_trop_court
 URL-c0f9f400980f,le-petit-olivier,Trousse Essentiels à l'Huile d'Argan- Visage & Corps,moins_de_4_ingredients
 URL-a23624e94a6c,le-petit-olivier,Trousse Parenthèse Réconfort,moins_de_4_ingredients

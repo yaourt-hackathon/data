@@ -1,7 +1,7 @@
 # Recalcule toute la chaîne de données sans intervention.
 #  - une source, une règle ou un script arrive sur develop  -> pipeline + tests, puis les données recalculées sont enregistrées
 #  - chaque nuit                                            -> nouvelle collecte publique, enregistrée seulement si elle a changé
-#  - une demande de fusion vers develop                     -> pipeline + tests, sans rien enregistrer (simple vérification)
+#  - une demande de fusion vers develop ou main             -> pipeline + tests, sans rien enregistrer (simple vérification)
 # Si une étape, un contrôle ou un test échoue, rien n'est publié.
 name: Pipeline data
 
@@ -15,7 +15,8 @@ on:
       - "pipeline.py"
       - "requirements*.txt"
   pull_request:
-    branches: [develop]
+    # vers main aussi : la protection de main exige ce job avant la mise en prod
+    branches: [develop, main]
   schedule:
     - cron: "17 3 * * *"   # 3 h 17 UTC, chaque nuit
   workflow_dispatch:

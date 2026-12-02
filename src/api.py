@@ -3,13 +3,14 @@
 Règle de livraison : on ajoute des routes et des champs, on ne renomme ni ne retire rien
 (l'application génère son client à partir de /openapi.json).
 """
+import json
 import re
 from pathlib import Path
 from typing import Literal
 
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
 RACINE = Path(__file__).resolve().parent.parent
@@ -20,6 +21,8 @@ COMPTES = RACINE / "data/03_gold/gld_dim_comptes.csv"
 TEXTES_IA = RACINE / "data/03_gold/gld_fct_textes_ia.csv"
 APPELS = RACINE / "data/04_mart/mrt_liste_appels.csv"
 FICHE = RACINE / "data/04_mart/mrt_fiche_compte.csv"
+TEXTES_EVENEMENT = RACINE / "data/03_gold/gld_fct_textes_evenement_ia.csv"
+ECHANGES = RACINE / "data/00_sources/echanges/echanges_prevus.csv"
 
 Niveau = Literal["probable", "possible", "indetermine", "non_detecte"]
 Urgence = Literal["faible", "moyenne", "haute"]
@@ -98,6 +101,8 @@ class Evenement(BaseModel):
     date_echeance: str = Field(..., description="Vide s'il n'y a pas d'échéance")
     statut_validation: Literal["valide", "test"] = Field(..., description="« test » : événement d'essai, pas un fait réel")
     nb_comptes_a_appeler: int = Field(0, description="Comptes présents dans la liste d'appels")
+    a_l_accueil: bool = Field(True, description="Faux pour un événement qu'on n'atteint que par un échange "
+                                                "(Corriger, question de précision) : ne pas le montrer à l'accueil")
 
 
 class ListeEvenements(BaseModel):
@@ -115,7 +120,13 @@ class Appel(BaseModel):
     fait: str = Field(..., description="Le fait à dire au client, avec sa source")
     question: str = Field(..., description="La question à poser")
     arguments: str = Field("", description="Arguments rédigés par le LLM local et relus. Vide tant qu'aucun n'est validé")
+    relances: list[str] = Field([], description="2 questions pour relancer l'échange, écrites par le LLM local et relues. "
+                                                "Vide tant qu'elles ne sont pas validées. Clients seulement")
+    pourquoi_client: str = Field("", description="Pourquoi appeler ce client aujourd'hui (relation et chiffres), écrit par "
+                                                 "le LLM local et relu. Vide tant qu'il n'est pas validé. Clients seulement")
     origine_textes: Literal["gabarit", "llm_valide"] = Field(..., description="Origine du champ « fait ». gabarit : écrit par le code. llm_valide : écrit par le LLM local et relu par une personne. La question peut avoir une autre origine")
+    modele_textes: str = Field("", description="Modèle qui a écrit le fait. Vide si gabarit", examples=["llama3.2:3b"])
+    date_textes: str = Field("", description="Date où le fait a été écrit par le modèle. Vide si gabarit", examples=["2026-12-01"])
     nb_produits_analyses: int
     nb_probable: int
     nb_possible: int
@@ -156,8 +167,12 @@ class EvenementCompte(BaseModel):
     nb_possible: int = Field(0, description="Produits du compte en exposition possible pour cet événement")
     confiance: Confiance = Field("faible", description="faible sous 10 produits analysés, bonne à partir de 20")
     origine_textes: Literal["gabarit", "llm_valide"] = Field("gabarit", description="Origine du champ « fait »")
+    modele_textes: str = Field("", description="Modèle qui a écrit le fait. Vide si gabarit")
+    date_textes: str = Field("", description="Date où le fait a été écrit par le modèle. Vide si gabarit")
     fait: str
     question: str
+    relances: list[str] = Field([], description="Comme dans la liste d'appels")
+    pourquoi_client: str = Field("", description="Comme dans la liste d'appels")
     produits: list[ProduitTouche]
 
 
@@ -171,12 +186,65 @@ class Compte(BaseModel):
     segment: str
     commercial: str = Field(..., description="Un code, jamais un nom de personne", examples=["KAM-01"])
     dernier_contact: str
+    objet_dernier_contact: str = Field("", description="Objet du dernier échange (fictif)", examples=["brief gamme visage bio"])
+    potentiel: str = Field("", description="A, B ou C. Fictif. Pour un prospect, vide pour un client")
     marques: list[str]
     nb_produits_analyses: int
     classe_ca: str = Field(..., description="A, B ou C. Fictif. Vide pour un prospect")
     nb_parfums: int = Field(..., description="Parfums vendus au compte (fictif)")
     quantite_kg_annee: int = Field(..., description="Quantité vendue la dernière année (fictif)")
     evenements: list[EvenementCompte]
+
+
+class Reformulation(BaseModel):
+    compris: str = Field(..., description="Commence par « Compris : »", examples=["Compris : on cherche les produits qui listent de l'huile de lavande ou de lavandin."])
+    accroche: str = Field("", description="Une phrase pour l'accueil")
+    ce_qui_change: str = ""
+    pourquoi_maintenant: str = ""
+    a_verifier: str = Field("", description="Ce que les étiquettes ne disent pas")
+    ingredients: list[str] = Field([], description="Ingrédients que le code cherche vraiment, lus sur des étiquettes")
+
+
+class TextesEvenement(BaseModel):
+    evenement_id: str
+    origine_textes: Literal["llm_valide", "aucun"] = Field(..., description="aucun : rien de relu, l'app garde son texte")
+    modele_textes: str = ""
+    date_textes: str = ""
+    reformulation: Reformulation | None = None
+    phrases_prevues: list["PhrasePrevue"] = Field([], description="Ce que le commercial peut taper ou choisir sur cet événement")
+
+
+class PhrasePrevue(BaseModel):
+    type_texte: Literal["correction", "evenement", "question_precision"]
+    entree: str = Field(..., description="La phrase à taper, telle qu'on l'a prévue")
+
+
+class Reponse(BaseModel):
+    libelle: str = Field(..., examples=["Seulement la rose de Damas"])
+    evenement_cible: str = Field(..., description="L'événement à ouvrir si le commercial choisit cette réponse", examples=["EVT-006"])
+
+
+class Echange(BaseModel):
+    evenement_id: str = Field(..., description="L'événement où l'échange commence", examples=["EVT-003"])
+    type_texte: Literal["correction", "evenement", "question_precision"]
+    entree: str = Field(..., description="La phrase reconnue")
+    evenement_cible: str = Field("", description="L'événement à ouvrir ensuite. Vide pour une question : la cible dépend de la réponse")
+    modele_textes: str
+    date_textes: str
+    compris: str = Field("", description="correction : la nouvelle reformulation")
+    ce_qui_change: str = Field("", description="correction : ce qui change, avec les chiffres avant et après")
+    titre: str = Field("", description="evenement : le titre de la fiche")
+    resume: str = Field("", description="evenement : le résumé, d'après la source")
+    question: str = Field("", description="question_precision : la question posée au commercial")
+    reponses: list[Reponse] = Field([], description="question_precision : les réponses prévues")
+
+
+class ErreurEchange(BaseModel):
+    detail: str = Field(..., examples=["Phrase non prévue pour la démonstration"])
+    phrases_prevues: list[PhrasePrevue]
+
+
+TextesEvenement.model_rebuild()
 
 
 app = FastAPI(
@@ -186,7 +254,7 @@ app = FastAPI(
                 "le CRM des commerciaux, et d'un export d'ERP, sans décrire aucune relation réelle. "
                 "Données réelles Open Beauty Facts. Liste d'allergènes provisoire, à vérifier sur EUR-Lex. "
                 "On parle d'« exposition probable », jamais de « non-conformité ».",
-    version="0.4.0",
+    version="0.6.0",
 )
 
 SOURCE = {"reglement": "UE 2023/1545", "catalogue": "Open Beauty Facts (ODbL)",
@@ -251,20 +319,35 @@ def liste(cellule):
     return [x for x in str(cellule).split("|") if x]
 
 
-def evenement_json(e, appels):
-    return {"evenement_id": e["evenement_id"], "type": e["type"], "titre": e["titre"], "resume": e["resume"],
+def echanges_prevus():
+    """Les phrases prévues pour la démo. Vide tant que le fichier n'existe pas."""
+    if not ECHANGES.exists():
+        return pd.DataFrame(columns=["evenement_id", "type_texte", "entree", "evenement_cible", "reponses"])
+    return pd.read_csv(ECHANGES, dtype=str, keep_default_na=False, encoding="utf-8")
+
+
+def seulement_par_echange():
+    """Les événements qu'on n'ouvre qu'en répondant (Corriger, question de précision), jamais depuis l'accueil."""
+    e = echanges_prevus()
+    cibles = set(e["evenement_cible"]) | {r.split(">")[1] for x in e["reponses"] for r in x.split("|") if ">" in r}
+    return cibles - set(e["evenement_id"]) - {""}
+
+
+def evenement_json(e, appels, caches=frozenset()):
+    return {"a_l_accueil": e["evenement_id"] not in caches,
+            "evenement_id": e["evenement_id"], "type": e["type"], "titre": e["titre"], "resume": e["resume"],
             "source_nom": e["source_nom"], "source_url": e["source_url"], "date_publication": e["date_publication"],
             "date_echeance": e["date_echeance"], "statut_validation": e["statut_validation"],
             "nb_comptes_a_appeler": int((appels["evenement_id"] == e["evenement_id"]).sum())}
 
 
 def textes_valides():
-    """Textes du LLM relus par une personne : {(evenement, compte, type): texte}. Vide tant que le fichier n'existe pas."""
+    """Textes du LLM relus par une personne : {(evenement, compte, type): ligne}. Vide tant que le fichier n'existe pas."""
     if not TEXTES_IA.exists():
         return {}
     t = pd.read_csv(TEXTES_IA, dtype=str).fillna("")
     t = t[t["statut_validation"] == "valide"]
-    return {(r["evenement_id"], r["compte_id"], r["type_texte"]): r["texte"] for _, r in t.iterrows()}
+    return {(r["evenement_id"], r["compte_id"], r["type_texte"]): r for _, r in t.iterrows()}
 
 
 def a_jour(texte, a):
@@ -279,14 +362,20 @@ def a_jour(texte, a):
 
 def appel_json(a, textes):
     cle = (a["evenement_id"], a["compte_id"])
-    fait, question = textes.get(cle + ("fait",)), textes.get(cle + ("question",))
+    texte = lambda t: textes[cle + (t,)]["texte"] if cle + (t,) in textes else None
+    fait, question = texte("fait"), texte("question")
     if fait and not a_jour(fait, a):
         fait = None   # périmé : on retombe sur le gabarit, qui est recalculé
+    ligne_fait = textes.get(cle + ("fait",)) if fait else None
     return {"rang": int(a["rang"]), "compte_id": a["compte_id"], "nom_compte": a["nom_compte"], "statut": a["statut"],
             "score": int(a["score"]), "raison_classement": a["raison_classement"],
             "fait": fait or a["fait"], "question": question or a["question"],
-            "arguments": textes.get(cle + ("arguments",), ""),
+            "arguments": texte("arguments") or "",
+            "relances": json.loads(texte("relances")) if texte("relances") else [],
+            "pourquoi_client": texte("pourquoi_client") or "",
             "origine_textes": "llm_valide" if fait else "gabarit",
+            "modele_textes": ligne_fait["modele"] if fait else "",
+            "date_textes": ligne_fait["date_generation"] if fait else "",
             "nb_produits_analyses": int(a["nb_produits_analyses"]), "nb_probable": int(a["nb_probable"]),
             "nb_possible": int(a["nb_possible"]), "part_probable": float(a["part_probable"]), "confiance": a["confiance"]}
 
@@ -303,7 +392,8 @@ ERREURS_CPT = {404: {"model": Erreur, "description": "Compte inconnu"}, 503: ERR
 def evenements():
     """Les événements calculés. Un événement n'apparaît ici qu'après validation par une personne."""
     evts, appels = lire(EVENEMENTS), lire(APPELS)
-    return {"date_maj": date_maj(appels), "evenements": [evenement_json(e, appels) for _, e in evts.iterrows()]}
+    caches = seulement_par_echange()
+    return {"date_maj": date_maj(appels), "evenements": [evenement_json(e, appels, caches) for _, e in evts.iterrows()]}
 
 
 @app.get("/evenements/{evenement_id}/appels", tags=["Liste d'appels"], response_model=ListeAppels, responses=ERREURS_EVT)
@@ -316,7 +406,7 @@ def appels_evenement(evenement_id: str):
     textes = textes_valides()
     a = appels[appels["evenement_id"] == evenement_id.upper()].sort_values("rang")
     groupe = lambda g: [appel_json(r, textes) for _, r in a[a["groupe_appel"] == g].iterrows()]
-    return {"date_maj": date_maj(appels), "crm_fictif": True, "evenement": evenement_json(ligne.iloc[0], appels),
+    return {"date_maj": date_maj(appels), "crm_fictif": True, "evenement": evenement_json(ligne.iloc[0], appels, seulement_par_echange()),
             "clients": groupe("clients"), "prospects": groupe("prospects")}
 
 
@@ -339,7 +429,9 @@ def compte(compte_id: str):
                       "date_echeance": e.get("date_echeance", ""), "rang": j["rang"], "score": j["score"],
                       "nb_probable": j["nb_probable"], "nb_possible": j["nb_possible"],
                       "confiance": j["confiance"], "origine_textes": j["origine_textes"],
+                      "modele_textes": j["modele_textes"], "date_textes": j["date_textes"],
                       "fait": j["fait"], "question": j["question"],
+                      "relances": j["relances"], "pourquoi_client": j["pourquoi_client"],
                       "produits": [{"code_barre": p["code"], "marque": p["marque"], "nom": p["nom"], "niveau": p["niveau"],
                                     "elements_directs": liste(p["elements_directs"]),
                                     "elements_indices": liste(p["elements_indices"]), "type_rincage": p["type_rincage"],
@@ -348,6 +440,83 @@ def compte(compte_id: str):
                                    for _, p in produits.iterrows()]})
     return {"date_maj": date_maj(appels), "crm_fictif": True, "compte_id": c["compte_id"], "nom_compte": c["nom_compte"],
             "statut": c["statut"], "pays": c["pays"], "segment": c["segment"], "commercial": c["commercial"],
-            "dernier_contact": c["dernier_contact"], "marques": liste(c["marques"]),
+            "dernier_contact": c["dernier_contact"], "objet_dernier_contact": c.get("objet_dernier_contact", ""),
+            "potentiel": c.get("potentiel", ""), "marques": liste(c["marques"]),
             "nb_produits_analyses": int(c["nb_produits_analyses"]), "classe_ca": c["classe_ca"],
             "nb_parfums": int(c["nb_parfums"]), "quantite_kg_annee": int(c["quantite_kg_annee"]), "evenements": blocs}
+
+
+
+def normaliser_entree(texte):
+    """Même règle que evenements_ia.py : sans majuscules, espaces en trop, apostrophe typographique ni point final."""
+    t = str(texte).lower().replace("’", "'").replace("\u00a0", " ")
+    return re.sub(r"\s+", " ", t).strip().rstrip(".!?… ").strip()
+
+
+def chez_les_clients(evenement_id, appels):
+    a = appels[(appels["evenement_id"] == evenement_id) & (appels["groupe_appel"] == "clients")]
+    return int(pd.to_numeric(a["nb_probable"]).sum()), len(a)
+
+
+def texte_evenement_perime(r, appels):
+    """Même règle que evenements_ia.perime : une reformulation ou une correction doit citer les chiffres du jour.
+    Sinon une règle a changé depuis la relecture, et l'app retombe sur son propre texte."""
+    if r["type_texte"] not in ("reformulation", "correction"):
+        return False
+    nb_produits, nb_clients = chez_les_clients(r["evenement_cible"] if r["type_texte"] == "correction" else r["evenement_id"], appels)
+    attendus = {"nb_produits": nb_produits, "nb_clients": nb_clients}
+    if r["type_texte"] == "correction":
+        attendus = {"nb_avant": chez_les_clients(r["evenement_id"], appels)[0]} | attendus
+    return json.loads(r["texte"]).get("chiffres") != attendus
+
+
+def textes_evenement_valides():
+    """Textes d'événement relus : {(evenement, type, entree): ligne}. Vide tant que le fichier n'existe pas."""
+    if not TEXTES_EVENEMENT.exists():
+        return {}
+    t = pd.read_csv(TEXTES_EVENEMENT, dtype=str, keep_default_na=False, encoding="utf-8")
+    t = t[t["statut_validation"] == "valide"]
+    if APPELS.exists() and len(t):
+        appels = lire(APPELS)
+        t = t[[not texte_evenement_perime(r, appels) for _, r in t.iterrows()]]
+    return {(r["evenement_id"], r["type_texte"], r["entree"]): r for _, r in t.iterrows()}
+
+
+def phrases(evenement_id=None):
+    e = echanges_prevus()
+    if evenement_id:
+        e = e[e["evenement_id"] == evenement_id]
+    return [{"type_texte": r["type_texte"], "entree": r["entree"]} for _, r in e.iterrows()]
+
+
+@app.get("/evenements/{evenement_id}/textes", tags=["Échanges avec l'IA"], response_model=TextesEvenement, responses=ERREURS_EVT)
+def textes_evenement(evenement_id: str):
+    """La reformulation de l'événement (« Compris : … »), écrite à l'avance par le LLM local et relue.
+    Donne aussi les phrases que le commercial peut taper sur cet événement."""
+    evts, evt = lire(EVENEMENTS), evenement_id.upper()
+    if evts[evts["evenement_id"] == evt].empty:
+        raise HTTPException(status_code=404, detail=f"Événement inconnu : {evenement_id}")
+    r = textes_evenement_valides().get((evt, "reformulation", ""))
+    if r is None:
+        return {"evenement_id": evt, "origine_textes": "aucun", "phrases_prevues": phrases(evt)}
+    return {"evenement_id": evt, "origine_textes": "llm_valide", "modele_textes": r["modele"],
+            "date_textes": r["date_generation"], "reformulation": json.loads(r["texte"]), "phrases_prevues": phrases(evt)}
+
+
+@app.get("/echanges", tags=["Échanges avec l'IA"], response_model=Echange,
+         responses={404: {"model": ErreurEchange, "description": "Phrase non prévue, ou pas encore relue"}})
+def echange(evenement_id: str = Query(..., examples=["EVT-003"]),
+            type_texte: Literal["correction", "evenement", "question_precision"] = Query(..., examples=["correction"]),
+            entree: str = Query(..., description="La phrase tapée ; majuscules, espaces et point final ne comptent pas",
+                                examples=["Regarde seulement la lavande fine, pas le lavandin."])):
+    """La réponse à une phrase du commercial : Corriger, Saisir un sujet ou question de précision.
+    Seules les phrases prévues ont une réponse, écrite à l'avance et relue : rien n'est généré pendant la démo."""
+    cle = (evenement_id.upper(), type_texte, normaliser_entree(entree))
+    r = textes_evenement_valides().get(cle)
+    if r is None:
+        return JSONResponse(status_code=404, content={"detail": "Phrase non prévue pour la démonstration, ou pas encore relue",
+                                                      "phrases_prevues": phrases()})
+    texte = json.loads(r["texte"])
+    return {"evenement_id": cle[0], "type_texte": type_texte, "entree": r["entree"], "evenement_cible": r["evenement_cible"],
+            "modele_textes": r["modele"], "date_textes": r["date_generation"]} | {
+        k: v for k, v in texte.items() if k in Echange.model_fields}

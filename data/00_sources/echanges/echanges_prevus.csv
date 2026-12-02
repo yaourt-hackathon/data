@@ -1,0 +1,4 @@
+evenement_id,type_texte,entree,evenement_cible,reponses
+EVT-003,correction,"Regarde seulement la lavande fine, pas le lavandin.",EVT-005,
+EVT-004,evenement,La récolte de rose de Damas en Bulgarie a été divisée par deux en 2025.,EVT-004,
+EVT-004,question_precision,La récolte de rose de Damas en Bulgarie a été divisée par deux en 2025.,,Seulement la rose de Damas>EVT-006|Toutes les roses>EVT-004

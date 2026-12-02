@@ -2,6 +2,7 @@
 
 Le LLM n'est pas appelé ici : on remplace appeler() par des réponses écrites à la main.
 """
+import itertools
 import sys
 from pathlib import Path
 
@@ -22,9 +23,9 @@ def journal_temporaire(tmp_path, monkeypatch):
 
 
 def repondre_avec(monkeypatch, d, reponses, **kw):
-    """Fait répondre le « modèle » avec ces réponses, dans l'ordre."""
-    reponses = iter(reponses)
-    monkeypatch.setattr(discuter, "appeler", lambda consigne, modele, graine: next(reponses))
+    """Fait répondre le « modèle » avec ces réponses, dans l'ordre, puis répète la dernière (3 essais au plus)."""
+    suite = itertools.chain(reponses, itertools.repeat(reponses[-1]))
+    monkeypatch.setattr(discuter, "appeler", lambda consigne, modele, graine: next(suite))
     return discuter.repondre(d, kw.pop("evenement_id", "EVT-003"), kw.pop("question", "Pourquoi Florame ?"), **kw)
 
 
@@ -89,7 +90,7 @@ def test_modele_absent(monkeypatch, d):
         raise discuter.ModeleIndisponible("pas d'Ollama")
     monkeypatch.setattr(discuter, "appeler", absent)
     with pytest.raises(discuter.ModeleIndisponible):
-        discuter.repondre(d, "EVT-003", "Bonjour", "CPT-001")
+        discuter.repondre(d, "EVT-003", "Pourquoi Florame est en tête ?", "CPT-001")
 
 
 def test_reponse_seche_refusee(d):
@@ -144,3 +145,37 @@ def test_sujet_phrase_refusee_remplacee_par_le_code(monkeypatch, d):
 def test_penurie_refusee_quand_la_source_dit_l_inverse(d):
     bloc = discuter.faits_compte(d, "EVT-003", "CPT-001")
     assert "spécule" in discuter.controler("Il y a un risque de pénurie de lavande pour vos produits.", bloc, [])
+
+
+@pytest.mark.parametrize("bonjour", ["hello", "Bonjour !", "merci", "salut", "help", "tu fais quoi ?"])
+def test_salutation_sans_modele(monkeypatch, d, bonjour):
+    def interdit(*a):
+        raise AssertionError("pas de modèle pour une salutation")
+    monkeypatch.setattr(discuter, "appeler", interdit)
+    r = discuter.repondre(d, "EVT-003", bonjour, "CPT-001")
+    assert "Florame" in r["reponse"] and r["reponse"].startswith("Bonjour") and r["statut"] == "code"
+
+
+def test_parle_au_kam_pas_au_client(monkeypatch, d):
+    r = repondre_avec(monkeypatch, d, [{"reponse": "Pourriez-vous me confirmer vos préoccupations sur vos produits à la lavande ?"},
+                                       {"reponse": "Florame a 80 produits sur 231 en exposition probable, surtout à la lavande."}],
+                      compte_id="CPT-001", question="Et alors ?")
+    assert r["statut"] == "non_relue" and "Florame a 80" in r["reponse"]
+
+
+def test_pas_de_nombre_d_exemples_dans_les_faits(d):
+    bloc = discuter.faits_compte(d, "EVT-003", "CPT-001")
+    assert "cités sur" not in bloc and "exemples :" in bloc
+    assert "chiffre absent" in discuter.controler("Citez les 12 produits en exposition probable de Florame.", bloc, [])
+
+
+def test_format_interne_recopie_refuse(d):
+    bloc = discuter.faits_compte(d, "EVT-003", "CPT-001")
+    assert "format interne" in discuter.controler("Citez par exemple Composition Relax (lavande) et l'Eau Florale de Lavande Bio.", bloc, [])
+
+
+def test_phrase_au_client_entre_guillemets_permise(monkeypatch, d):
+    r = repondre_avec(monkeypatch, d, [{"reponse": "Proposez un point avec son équipe : « Voulez-vous qu'on regarde ensemble "
+                                                   "l'origine de la lavande de vos produits ? »"}],
+                      compte_id="CPT-001", question="Qu'est-ce que je propose en fin d'appel ?")
+    assert r["statut"] == "non_relue"

@@ -1,4 +1,5 @@
 """API v0.7.0 : POST /discussion et GET /discussion/disponible, sans appeler le vrai modèle."""
+import itertools
 import sys
 from pathlib import Path
 
@@ -19,7 +20,7 @@ def client(tmp_path, monkeypatch):
 
 def modele(monkeypatch, *reponses):
     """Le « modèle » répond ces textes, dans l'ordre."""
-    suite = iter(reponses)
+    suite = itertools.chain(reponses, itertools.repeat(reponses[-1]))   # 3 essais au plus
     monkeypatch.setattr(discuter, "appeler", lambda consigne, m, graine: {"reponse": next(suite), "faits_utilises": ["Classement"]})
 
 
@@ -55,7 +56,7 @@ def test_modele_absent_503(client, monkeypatch):
     def absent(*a):
         raise discuter.ModeleIndisponible("Ollama ne répond pas")
     monkeypatch.setattr(discuter, "appeler", absent)
-    r = client.post("/discussion", json={"evenement_id": "EVT-003", "question": "Bonjour ?"})
+    r = client.post("/discussion", json={"evenement_id": "EVT-003", "question": "Qui appeler en premier ?"})
     assert r.status_code == 503 and "indisponible" in r.json()["detail"]
 
 

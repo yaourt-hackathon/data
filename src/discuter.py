@@ -32,6 +32,9 @@ LONGUEUR_MAX = 700
 SPECULATION = re.compile(r"p[ée]nurie|rupture|flamb[ée]|hausse des prix|prix (vont|va) (monter|augmenter)|manque de|"
                          r"envol[ée]|explos", re.I)
 PERSONNE = re.compile(r"\b(?i:mme|mlle|m\.|mr|madame|monsieur)\s+[A-ZÉ][a-zé]+")   # aucun nom de personne dans nos données
+DATE = re.compile(r"\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b")
+SALUTATION = re.compile(r"(hello|bonjour|salut|coucou|hey|bonsoir|merci( beaucoup)?|ok( merci)?|super|help|aide|aide[- ]moi|"
+                        r"tu (fais|sais faire) quoi|que (peux|sais)[- ]tu faire|qu'est[- ]ce que tu (peux|sais) faire)")
 TEMPS_RELATIF = re.compile(r"il y a (quelques|deux|trois|\d+)|r[ée]cemment|la semaine derni[èe]re|le mois dernier|\bhier\b|"
                            r"derni[eè]rement", re.I)
 INJONCTIONS = re.compile(r"\b(devriez|devrions|il faut|il faudrait|il faudra|vous faut)\b", re.I)
@@ -43,6 +46,8 @@ Tu ne connais QUE les faits ci-dessous. Ils sont calculés à partir de nos donn
 CRM fictif de démonstration, source officielle de l'événement.
 
 Règles :
+- Tu parles au KAM, ton collègue, pas au client. Dis « les produits de Florame » (le nom du compte), jamais « vos produits ».
+- Si tu proposes une phrase à dire au client, mets-la entre « guillemets » : là, « vos produits » est permis.
 - Réponds uniquement avec les faits. Si la réponse n'y est pas, écris exactement : « {ne_sait_pas} »
 - N'emploie que les chiffres des faits. Ne calcule rien, sauf un pourcentage.
 - N'ajoute aucune connaissance générale : pas de prix, de pénurie, de météo, d'autre marque ou d'autre client.
@@ -93,10 +98,10 @@ def liste_produits(produits, nb=12):
     """Les produits d'un niveau, avec leurs ingrédients visés ; au-delà de nb, on dit combien il en reste."""
     if produits.empty:
         return "aucun"
-    noms = [f"{p['nom'].strip()} ({', '.join(e for e in p['elements_directs'].split('|') if e) or p['elements_indices'].replace('|', ', ')})"
-            for _, p in produits.iterrows()]
-    debut = f"{nb} cités sur {len(noms)} : " if len(noms) > nb else ""
-    return debut + " ; ".join(noms[:nb])
+    # les noms seuls : avec « Nom (lavande) », le modèle recopiait les parenthèses ; les ingrédients ont leur propre ligne
+    noms = list(dict.fromkeys(p["nom"].strip() for _, p in produits.iterrows()))
+    # pas de « 12 cités sur 80 » : le modèle reprenait 12 comme le nombre de produits du client
+    return ("exemples : " if len(noms) > nb else "") + " ; ".join(noms[:nb])
 
 
 def faits_compte(d, evenement_id, compte_id):
@@ -112,7 +117,10 @@ def faits_compte(d, evenement_id, compte_id):
     probables, possibles = impact[impact["niveau"] == "probable"], impact[impact["niveau"] == "possible"]
     groupe = appels[(appels["evenement_id"] == evenement_id) & (appels["groupe_appel"] == appel["groupe_appel"])]
 
-    lignes = [faits(appel, probables, evenement, compte),
+    elements = sorted({e for c in pd.concat([probables["elements_directs"], possibles["elements_indices"]]) for e in c.split("|") if e})
+    sans_parentheses = lambda l: re.sub(r" \([^()]*\)(?= ;|$)", "", l) if l.startswith("- Produits à citer") else l
+    lignes = ["\n".join(map(sans_parentheses, faits(appel, probables, evenement, compte).splitlines())),
+              f"- Ingrédients visés chez ce client : {', '.join(elements) or 'aucun'}",
               f"- Ce qui change : {evenement['resume']}",
               f"- Classement : rang {appel['rang']} sur {len(groupe)} {appel['groupe_appel']}, score {appel['score']}. "
               f"Raison : {appel['raison_classement']}",
@@ -166,9 +174,20 @@ def controler(reponse, bloc, hors_faits, min_mots=6):
         return "spécule sur le marché sans source"
     if PERSONNE.search(reponse):
         return "invente une personne"
+    # « Composition Relax (lavande) » : le format interne des faits recopié tel quel
+    ligne = re.search(r"Ingrédients visés[^:]*: (.*)", bloc)
+    visés = {normaliser(i).strip() for i in ligne.group(1).split(",")} if ligne else set()
+    if any(f"({x})" in bloc or normaliser(x).strip() in visés | set(hors_faits)
+           for x in re.findall(r"\(([^()0-9]{3,40})\)", reponse)):
+        return "recopie le format interne des faits"
     if TEMPS_RELATIF.search(reponse):   # « récemment » quand le dernier échange date de 6 semaines : on donne la date
         return "temps relatif inventé : donner la date"
-    inventes = sorted(set(NOMBRES.findall(reponse.replace(" ", " "))) - nombres_autorises(bloc))
+    # une date est un tout : « 04/12/2025 » n'autorise pas « 12 produits » ; et une date citée doit exister dans les faits
+    dates_faits = DATE.findall(bloc)
+    for x in DATE.findall(reponse):
+        if not any(f.startswith(x) for f in dates_faits):
+            return f"date absente des faits : {x}"
+    inventes = sorted(set(NOMBRES.findall(DATE.sub(" ", reponse).replace("\u202f", " "))) - nombres_autorises(DATE.sub(" ", bloc)))
     if inventes:
         return f"chiffre absent des faits : {', '.join(inventes)}"
     propre = normaliser(reponse)
@@ -230,12 +249,24 @@ def repondre(d, evenement_id, question, compte_id=None, historique=(), modele=MO
     evenement = d["evenements"].loc[evenement_id]
     resultat = {"evenement_id": evenement_id, "compte_id": compte_id or "", "question": question.strip(),
                 "modele": modele, "source_nom": evenement["source_nom"], "source_url": evenement["source_url"]}
+    if SALUTATION.fullmatch(normaliser(question).strip(" !?.,")):
+        # « hello » : pas besoin du modèle, on dit ce qu'on sait faire
+        nom = d["comptes"].loc[compte_id, "nom_compte"] if compte_id else ""
+        sujet = f"l'appel de {nom}" if nom else "vos appels sur ce sujet"
+        exemples = (f"pourquoi {nom} est en tête, quels produits citer, quoi proposer en fin d'appel" if nom
+                    else "qui appeler en premier, combien de clients sont touchés, ce qui change")
+        resultat |= {"reponse": f"Bonjour ! Je peux vous aider à préparer {sujet} : {exemples}.",
+                     "statut": "code", "motif": "", "faits_utilises": []}
+        return resultat
 
     motif = ""
-    for graine in (7, 8):
+    for graine in (7, 8, 9):
         r = appeler(consigne, modele, graine)
         texte = re.sub(r"\s+", " ", str(r.get("reponse", ""))).strip()
         motif = controler(texte, bloc, hors_faits)
+        hors_citation = re.sub(r"«[^»]*»|\"[^\"]*\"", "", texte)   # une phrase à dire au client peut dire « vos produits »
+        if not motif and compte_id and re.search(r"\bvos (produits|clients|gammes?|étiquettes)\b", hors_citation, re.I):
+            motif = "parle au KAM comme au client"
         if not motif:
             utilises = [f for f in (r.get("faits_utilises") or []) if isinstance(f, str) and f in etiquettes]
             if texte == NE_SAIT_PAS:
@@ -399,7 +430,9 @@ def main(argv=None):
         except ModeleIndisponible as erreur:
             raise SystemExit(f"ERREUR : {erreur}.\nOuvrir l'application Ollama, puis : ollama pull {args.modele}")
         print(f"IA   > {r['reponse']}")
-        if r["reponse"] == NE_SAIT_PAS:
+        if r["statut"] == "code":
+            print()
+        elif r["reponse"] == NE_SAIT_PAS:
             detail = f" · refusée : {r['motif']}" if args.details and r["motif"] else ""
             print(f"       (aucun de nos faits ne répond à cette question · source : {r['source_nom']}{detail})\n")
         else:

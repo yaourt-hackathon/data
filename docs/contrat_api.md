@@ -1,6 +1,6 @@
-# Contrat d'API — version 0.4.0
+# Contrat d'API — version 0.6.0
 
-Équipe 7 Yaourt · dépôt `data` · étiquette `v0.4.0` sur `develop`.
+Équipe 7 Yaourt · dépôt `data` · branche `develop` (et `main` après fusion).
 
 **Règle de livraison** : on ajoute des routes et des champs, on ne renomme ni ne retire rien.
 L'application génère son client à partir de `/openapi.json` : une route renommée casse sa compilation.
@@ -15,9 +15,11 @@ Documentation vivante : `http://127.0.0.1:8000/docs`
 | `GET /health` | L'API répond, les données sont présentes | v0.1 |
 | `GET /marques` | Les marques et leur urgence (EVT-001) | v0.2 |
 | `GET /exposition?marque=` | Le détail d'une marque (EVT-001) | v0.2 |
-| `GET /evenements` | La liste des événements calculés | **v0.4** |
-| `GET /evenements/{evenement_id}/appels` | La liste d'appels classée : clients, puis prospects | **v0.4** |
-| `GET /comptes/{compte_id}` | Un compte, ses marques, les événements qui le touchent, les produits concernés | **v0.4** |
+| `GET /evenements` | La liste des événements calculés | v0.4 |
+| `GET /evenements/{evenement_id}/appels` | La liste d'appels classée : clients, puis prospects | v0.4 |
+| `GET /comptes/{compte_id}` | Un compte, ses marques, les événements qui le touchent, les produits concernés | v0.4 |
+| `GET /evenements/{evenement_id}/textes` | Le « Compris : … » de l'IA et les phrases prévues sur cet événement | **v0.6** |
+| `GET /echanges?evenement_id=&type_texte=&entree=` | La réponse de l'IA à Corriger, Saisir un sujet, question de précision | **v0.6** |
 
 Erreurs : `404` si l'événement ou le compte n'existe pas, `503` si les données ne sont pas calculées.
 
@@ -74,6 +76,9 @@ Exemple de réponse. Les valeurs montrent la forme, ce ne sont pas des résultat
 | `fait`, `question` | À afficher tels quels. Ne rien reformuler côté application |
 | `origine_textes` | `gabarit` : phrase écrite par le code. `llm_valide` : écrite par le LLM local et relue par une personne. Concerne le champ `fait` |
 | `arguments` | Vide tant qu'aucun argument n'est validé. Prévoir que le bloc puisse ne pas s'afficher |
+| `relances` | v0.6 · 2 questions pour relancer l'échange, écrites par l'IA et relues. Liste vide si rien n'est validé |
+| `pourquoi_client` | v0.6 · Pourquoi appeler ce client aujourd'hui (relation et chiffres). Vide si rien n'est validé |
+| `modele_textes`, `date_textes` | v0.5 · Le modèle local qui a écrit le texte et la date |
 | `confiance` | `faible` sous 10 produits analysés, `bonne` à partir de 20. À montrer : le classement est fragile sur peu de produits |
 | `crm_fictif` | Toujours vrai. L'écran doit porter une mention « données de démonstration » |
 
@@ -97,13 +102,45 @@ Chaque bloc d'événement porte, en plus du `fait` et de la `question` :
 Chaque produit porte `reference_parfum` : la référence fictive du parfum vendu pour ce produit,
 vide si on n'en vend pas. C'est ce qui relie le produit du client à ce que Givaudan lui fournit.
 
+Depuis v0.6, la fiche porte aussi `potentiel` (A, B ou C, pour un prospect) et `objet_dernier_contact`, tous deux fictifs.
+
 ## GET /evenements
 
 La liste des événements calculés, avec pour chacun le nombre de comptes à appeler.
 Un événement n'apparaît que s'il est marqué `valide` ou `test` par une personne, et s'il a au moins une règle.
 
-`EVT-002` est un événement d'essai inventé par l'équipe : `statut_validation` vaut `test`.
-L'écran peut s'en servir pour afficher un bandeau.
+| Événement | Source | `a_l_accueil` |
+|---|---|---|
+| EVT-001 · Nouveaux allergènes de parfum à étiqueter | Règlement (UE) 2023/1545 | oui |
+| EVT-003 · Lavande : la filière française en crise | Sénat, question écrite n° 04988 (04/12/2025) | oui |
+| EVT-004 · Rose : la récolte bulgare divisée par deux | BNR, radio nationale bulgare (28/01/2026) | oui |
+| EVT-005 · Lavande fine | même source qu'EVT-003, recherche resserrée | non : ouvert par « Corriger » |
+| EVT-006 · Rose de Damas | même source qu'EVT-004, recherche resserrée | non : ouvert par la question de précision |
+
+`a_l_accueil` (v0.6) : faux pour un événement qu'on n'atteint que par un échange avec l'IA. L'accueil ne montre que les autres.
+`EVT-002` (essai bergamote) est `a_valider` : il n'est pas servi.
+
+## GET /evenements/{evenement_id}/textes (v0.6)
+
+La reformulation de l'événement, écrite à l'avance par le LLM local et relue :
+`compris` (« Compris : on cherche… »), `accroche`, `ce_qui_change` (toujours le résumé du jour de la source),
+`pourquoi_maintenant`, `a_verifier` et `ingredients` (les noms INCI vraiment cherchés).
+`origine_textes` vaut `aucun` tant que rien n'est relu : l'app garde alors son propre texte.
+`phrases_prevues` liste ce que le commercial peut taper sur cet événement.
+
+## GET /echanges (v0.6)
+
+La réponse à une phrase du commercial. Paramètres : `evenement_id`, `type_texte`
+(`correction`, `evenement` ou `question_precision`) et `entree` (la phrase ; majuscules, espaces et point final ne comptent pas).
+
+| Bouton | Phrase prévue | Réponse |
+|---|---|---|
+| Corriger (EVT-003) | « Regarde seulement la lavande fine, pas le lavandin. » | `compris`, `ce_qui_change` (98 → 50 produits), `evenement_cible` = EVT-005 |
+| Saisir un sujet (EVT-004) | « La récolte de rose de Damas en Bulgarie a été divisée par deux en 2025. » | `titre`, `resume` |
+| Question de précision (EVT-004) | la même phrase | `question` et `reponses` : « Seulement la rose de Damas » → EVT-006, « Toutes les roses » → EVT-004 |
+
+Une phrase non prévue renvoie `404` avec `phrases_prevues`. Rien n'est généré pendant la démo.
+Un texte dont les chiffres ne sont plus ceux du jour (une règle a changé depuis la relecture) n'est pas servi.
 
 ## Vocabulaire
 
@@ -121,7 +158,7 @@ ultérieure : il porte l'avancement des projets côté technique.
 ## Récupérer le client
 
 ```bash
-npm run api:pull     # côté hackathon-app, après chaque étiquette annoncée
+npm run api:pull     # côté hackathon-app, après chaque nouvelle version annoncée
 ```
 
 Les livraisons sont annoncées dans le canal de l'équipe avec le numéro d'étiquette.

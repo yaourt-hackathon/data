@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 import textes_ia  # noqa: E402
 
 APPEL = {"nom_compte": "Florame", "statut": "client", "nb_produits_analyses": 6, "nb_probable": 5, "nb_possible": 0}
-PRODUITS = pd.DataFrame({"elements_directs": ["lavande|citron", "orange"]})
+PRODUITS = pd.DataFrame({"nom": ["Savon Lavande", "Gel Orange"], "elements_directs": ["lavande|citron", "orange"]})
 EVENEMENT = {"titre": "Nouveaux allergènes de parfum à étiqueter", "source_nom": "Règlement (UE) 2023/1545",
              "question_type": "Compléter l'étiquette ou revoir le parfum ?", "date_echeance": "2028-07-31"}
 
@@ -25,7 +25,8 @@ def bloc():
 
 def test_les_faits_ne_contiennent_que_du_calcule(bloc):
     assert "5" in bloc and "6" in bloc
-    assert "citron, lavande, orange" in bloc          # dédoublonnés et triés
+    assert "Savon Lavande (lavande, citron)" in bloc   # chaque produit avec SES ingrédients
+    assert "Gel Orange (orange)" in bloc
     assert "fictive" in bloc                          # la relation est signalée comme inventée
 
 
@@ -88,8 +89,8 @@ def test_un_fait_sans_les_nombres_de_la_detection_est_refuse(bloc):
 
 
 def test_les_relances_restent_une_liste_de_deux_questions(bloc):
-    textes = textes_ia.reponse_en_textes({"relances": ["Qui décide de l'étiquetage ?", "Par quel produit commencer ?"]})
-    assert json.loads(textes["relances"]) == ["Qui décide de l'étiquetage ?", "Par quel produit commencer ?"]
+    textes = textes_ia.reponse_en_textes({"relances": ["Faut-il revoir l'étiquette du savon ?", "La lavande vient-elle de Provence ?"]})
+    assert json.loads(textes["relances"]) == ["Faut-il revoir l'étiquette du savon ?", "La lavande vient-elle de Provence ?"]
     assert textes_ia.controler(textes["relances"], textes_ia.nombres_autorises(bloc), "relances", [], []) == ""
     assert textes_ia.controler(json.dumps(["Une seule ?"]), set(), "relances", [], [])
 
@@ -122,3 +123,28 @@ def test_la_relecture_enregistre_chaque_reponse(tmp_path, monkeypatch):
     relu = pd.read_csv(sortie, dtype=str).fillna("")
     assert relu["statut_validation"].tolist() == ["valide", "rejete", "a_relire"]
     assert relu["relu_par"].tolist()[:2] == ["JM", "JM"]
+
+
+def test_une_relance_passe_partout_ou_hors_sujet_est_refusee():
+    bloc = textes_ia.faits(APPEL, PRODUITS, EVENEMENT, {"statut": "client", "classe_ca": "B",
+                                                        "dernier_contact": "2026-10-21", "objet_dernier_contact": "brief visage"})
+    ancres = textes_ia.ancres(bloc)
+    bonne = json.dumps(["Faut-il une version du Savon Lavande sans citron ?", "Le brief visage intègre-t-il ce point ?"], ensure_ascii=False)
+    assert textes_ia.controler(bonne, textes_ia.nombres_autorises(bloc), "relances", [], [], ancres) == ""
+    vague = json.dumps(["Qui décide chez vous de l'étiquetage ?", "Comment voyez-vous l'avenir ?"], ensure_ascii=False)
+    assert textes_ia.controler(vague, set(), "relances", [], [], ancres) == "relance passe-partout"
+    hors_sujet = json.dumps(["Comment voyez-vous l'avenir ?", "Avez-vous des projets ?"], ensure_ascii=False)
+    assert "sans lien" in textes_ia.controler(hors_sujet, set(), "relances", [], [], ancres)
+
+
+def test_une_relance_peut_demander_doit_on_mais_pas_imposer():
+    question = json.dumps(["Doit-on prévoir une alternative à la lavande ?", "La lavande est-elle garantie ?"], ensure_ascii=False)
+    assert textes_ia.controler(question, set(), "relances") == ""
+    ordre = json.dumps(["Vous devez changer la lavande ?", "La lavande est-elle garantie ?"], ensure_ascii=False)
+    assert textes_ia.controler(ordre, set(), "relances") == "invente une obligation"
+
+
+def test_un_mot_court_comme_rose_rattache_la_relance_a_l_evenement():
+    bloc = "- Événement : Rose : la récolte bulgare divisée par deux\n- Produits à citer : Savon (rose)"
+    relances = json.dumps(["La rose de vos savons est-elle sécurisée ?", "Avez-vous du stock de rose ?"], ensure_ascii=False)
+    assert textes_ia.controler(relances, set(), "relances", [], [], textes_ia.ancres(bloc)) == ""

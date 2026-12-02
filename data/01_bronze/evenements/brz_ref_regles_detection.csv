@@ -78,8 +78,12 @@ EVT-001,R076,terebenthine,direct,extrait_naturel,turpentine,Règlement (UE) 2023
 EVT-001,R077,baume du perou,direct,extrait_naturel,"myroxylon (balsamum )?pereirae[^,;]{0,30}(oil|extract|resin|balsam)",Règlement (UE) 2023/1545,annexe III ligne 154,verifie,Abdo,EVT-001.csv,2026-12-02
 EVT-001,R078,verveine,direct,extrait_naturel,lippia citriodora absolute,Règlement (UE) 2023/1545,annexe III ligne 196,verifie,Abdo,EVT-001.csv,2026-12-02
 EVT-002,R001,bergamote,direct,extrait_naturel,"citrus (aurantium )?bergamia[^,;]{0,40}oil",Événement d'essai (équipe Yaourt),,test,,EVT-002.csv,2026-12-02
-EVT-003,R001,lavande,direct,extrait_naturel,"lavandula[^,;]{0,40}(oil|extract|water)",Sénat (question écrite n° 04988),,test,,EVT-003.csv,2026-12-02
-EVT-004,R001,rose,direct,extrait_naturel,"rosa (damascena|centifolia|gallica)[^,;]{0,40}(oil|extract|water)",BNR (radio nationale bulgare),,test,,EVT-004.csv,2026-12-02
-EVT-005,R001,lavande fine,direct,extrait_naturel,"lavandula (a[nru]g?ustifolia(?! x)|officinalis|vera|spica)[^,;]{0,40}(oil|extract|water)",Sénat (question écrite n° 04988),,test,,EVT-005.csv,2026-12-02
-EVT-005,R002,lavande sans espèce précisée,indice,extrait_naturel,lavandula (oil|extract),Sénat (question écrite n° 04988),,test,,EVT-005.csv,2026-12-02
-EVT-006,R001,rose de Damas,direct,extrait_naturel,"rosa damascena[^,;]{0,40}(oil|extract|water)",BNR (radio nationale bulgare),,test,,EVT-006.csv,2026-12-02
+EVT-003,R001,lavande,direct,extrait_naturel,"lav[ae]ndula[^,;]{0,40}(oil|extract|water)",Sénat (question écrite n° 04988),"nom INCI, orthographe « lavendula » comprise",verifie,Judicha,EVT-003.csv,2026-12-02
+EVT-003,R002,lavande,direct,extrait_naturel,"lav[ae]ndula (angustifolia|hybrida|intermedia|latifolia|spica|officinalis|vera|stoechas)[^,;()]{0,12}\*{0,2}\s*(\([^)]*\))?\s*(?=[,;.]|$)",Sénat (question écrite n° 04988),huile essentielle notée par son seul nom latin,verifie,Judicha,EVT-003.csv,2026-12-02
+EVT-003,R003,lavande,direct,extrait_naturel,(eau florale|huile essentielle) de lavande|lavande vraie|lavandin,Sénat (question écrite n° 04988),étiquettes rédigées en français,verifie,Judicha,EVT-003.csv,2026-12-02
+EVT-004,R001,rose,direct,extrait_naturel,"rosa (damascena|centifolia|gallica)[^,;]{0,40}(oil|extract|water)",BNR (radio nationale bulgare),roses à parfum ; rosa canina et rubiginosa (rosehip) exclues,verifie,Judicha,EVT-004.csv,2026-12-02
+EVT-005,R001,lavande fine,direct,extrait_naturel,"lav[ae]ndula (a[nru]g?ustifolia(?! x)|officinalis|vera|spica)(?![^,;]{0,40}x lav)[^,;]{0,40}(oil|extract|water)",Sénat (question écrite n° 04988),"Lavandula angustifolia ; lavandin (hybrida, angustifolia x latifolia) exclu",verifie,Judicha,EVT-005.csv,2026-12-02
+EVT-005,R002,lavande sans espèce précisée,indice,extrait_naturel,lavandula (oil|extract),Sénat (question écrite n° 04988),espèce non précisée : exposition possible,verifie,Judicha,EVT-005.csv,2026-12-02
+EVT-005,R003,lavande fine,direct,extrait_naturel,"lav[ae]ndula (a[nru]g?ustifolia|officinalis|vera|spica)[^,;()]{0,12}\*{0,2}\s*(\([^)]*\))?\s*(?=[,;.]|$)",Sénat (question écrite n° 04988),huile essentielle notée par son seul nom latin,verifie,Judicha,EVT-005.csv,2026-12-02
+EVT-005,R004,lavande fine,direct,extrait_naturel,lavande vraie|lavande fine,Sénat (question écrite n° 04988),étiquettes rédigées en français,verifie,Judicha,EVT-005.csv,2026-12-02
+EVT-006,R001,rose de Damas,direct,extrait_naturel,"rosa damascena[^,;]{0,40}(oil|extract|water)",BNR (radio nationale bulgare),Rosa damascena,verifie,Judicha,EVT-006.csv,2026-12-02

@@ -500,7 +500,9 @@ def textes_evenement(evenement_id: str):
     if r is None:
         return {"evenement_id": evt, "origine_textes": "aucun", "phrases_prevues": phrases(evt)}
     return {"evenement_id": evt, "origine_textes": "llm_valide", "modele_textes": r["modele"],
-            "date_textes": r["date_generation"], "reformulation": json.loads(r["texte"]), "phrases_prevues": phrases(evt)}
+            "date_textes": r["date_generation"], "phrases_prevues": phrases(evt),
+            # « ce qui change » vient de la source, pas du modèle : on sert toujours le résumé du jour
+            "reformulation": json.loads(r["texte"]) | {"ce_qui_change": evts[evts["evenement_id"] == evt].iloc[0]["resume"]}}
 
 
 @app.get("/echanges", tags=["Échanges avec l'IA"], response_model=Echange,

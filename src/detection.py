@@ -81,7 +81,8 @@ def compiler(regles):
 
 
 def chercher(texte, compilees, role):
-    return [nom for nom, r, motif in compilees if r == role and motif.search(texte)]
+    # plusieurs règles peuvent viser le même ingrédient (nom INCI, nom latin seul, français) : on le cite une fois
+    return list(dict.fromkeys(nom for nom, r, motif in compilees if r == role and motif.search(texte)))
 
 
 def niveau(directs, indices, parfum, parfum_masque):

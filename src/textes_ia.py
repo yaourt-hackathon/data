@@ -16,6 +16,7 @@ Un texte déjà marqué « valide » ou « rejete » par une personne n'est jama
 """
 import argparse
 import json
+import os
 import re
 import sys
 import urllib.error
@@ -33,7 +34,7 @@ PAR_DEFAUT = ["fait", "question", "relances", "pourquoi_client"]   # les argumen
 PROSPECTS = ["fait", "question"]      # l'app ne montre que les clients : pas besoin du reste pour un prospect
 FIGES = ["valide", "rejete"]          # décidés par une personne : on n'y touche plus
 
-OLLAMA = "http://127.0.0.1:11434/api/generate"
+OLLAMA = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/") + "/api/generate"   # voir .env.example
 MODELE_DEFAUT = "qwen2.5:7b"          # le meilleur au benchmark v0.2 (Abdo) ; llama3.2:3b en secours
 VERSION_CONSIGNE = "v3.2"   # à changer dès qu'on touche à CONSIGNE ; v3.1 : plus de liste globale d'ingrédients ; v3.2 : relances ancrées
 TEMPERATURE = 0.1                     # on veut la même phrase à chaque fois, pas de la créativité

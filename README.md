@@ -8,6 +8,10 @@ On écrit « exposition probable », jamais « non conforme ».
 
 ## Lancer
 
+Prérequis : Python 3.12 (3.13 fonctionne aussi), et pour régénérer les textes de l'IA seulement,
+[Ollama](https://ollama.com) avec `qwen2.5:7b` (et `llama3.2:3b` en secours). L'API et la pipeline n'en ont pas besoin.
+Aucun secret n'est nécessaire : `.env.example` liste la seule variable, facultative.
+
 ```bash
 python -m venv .venv
 source .venv/bin/activate            # Windows : .venv\Scripts\Activate.ps1
@@ -79,11 +83,12 @@ techniques, relié à Pegasus. Les ventes viennent de l'ERP.
 
 Brancher les vrais systèmes ne demande pas de réécrire la chaîne : on dépose l'export dans
 `00_sources/`, on écrit une règle d'ingestion dans `regles/`, et le reste ne bouge pas.
-Les colonnes attendues sont décrites dans ce README et dans `docs/contrat_api_v0.4.md`.
+Les colonnes attendues sont décrites dans ce README et dans `docs/contrat_api.md`.
 
 ## Documentation
 
-`docs/contrat_api_v0.4.md` : les routes, les champs et ce qu'ils veulent dire côté application.
+`docs/contrat_api.md` : les routes, les champs et ce qu'ils veulent dire côté application (v0.6.0).
+`docs/adr/` : les décisions d'architecture (textes de l'IA pré-calculés et relus).
 `docs/benchmark_llm.pdf` : la comparaison des modèles locaux (la version qui fait foi est à la racine du fork `example-rag`).
 
 ## API (v0.6.0)

@@ -1,17 +1,17 @@
-compte_id,nom_compte,statut,groupe,source_groupe,pays,segment,commercial,dernier_contact,fictif
-CPT-001,Florame,client,,,France,cosmetique_bio,KAM-01,2026-10-21,oui
-CPT-002,Cattier,prospect,,,France,cosmetique_bio,KAM-02,,oui
-CPT-003,Melvita,client,,,France,cosmetique_bio,KAM-03,2026-09-15,oui
-CPT-004,So'Bio étic,prospect,,,France,cosmetique_bio,KAM-01,,oui
-CPT-005,Centifolia,client,,,France,cosmetique_bio,KAM-02,2026-10-02,oui
-CPT-006,Natessance,prospect,,,France,soin_cheveux,KAM-03,,oui
-CPT-007,Lamazuna,prospect,,,France,hygiene_solide,KAM-01,,oui
-CPT-008,Coslys,client,,,France,hygiene_bio,KAM-02,2026-08-27,oui
-CPT-009,Douce Nature,prospect,,,France,hygiene_bio,KAM-03,,oui
-CPT-010,Avril,prospect,,,France,maquillage_bio,KAM-01,,oui
-CPT-011,Laboratoires de Biarritz,prospect,,,France,solaire,KAM-02,,oui
-CPT-012,Le Petit Olivier,client,,,France,hygiene,KAM-03,2026-11-03,oui
-CPT-013,Puressentiel,prospect,,,France,aromatherapie,KAM-01,,oui
-CPT-014,Energie Fruit,prospect,,,France,hygiene,KAM-02,,oui
-CPT-015,La Rosée,client,,,France,soin_visage,KAM-03,2026-07-09,oui
-CPT-016,Ladrôme,prospect,,,France,aromatherapie,KAM-01,,oui
+compte_id,nom_compte,statut,groupe,source_groupe,pays,segment,commercial,dernier_contact,fictif,potentiel,objet_dernier_contact
+CPT-001,Florame,client,,,France,cosmetique_bio,KAM-01,2026-10-21,oui,,brief gamme visage bio
+CPT-002,Cattier,prospect,,,France,cosmetique_bio,KAM-02,2026-10-08,oui,A,échantillons envoyés après le salon Cosmetic 360
+CPT-003,Melvita,client,,,France,cosmetique_bio,KAM-03,2026-09-15,oui,,revue annuelle des parfums
+CPT-004,So'Bio étic,prospect,,,France,cosmetique_bio,KAM-01,2026-09-24,oui,B,premier rendez-vous découverte
+CPT-005,Centifolia,client,,,France,cosmetique_bio,KAM-02,2026-10-02,oui,,relance sur le brief rose
+CPT-006,Natessance,prospect,,,France,soin_cheveux,KAM-03,,oui,C,
+CPT-007,Lamazuna,prospect,,,France,hygiene_solide,KAM-01,2026-06-18,oui,C,demande de catalogue
+CPT-008,Coslys,client,,,France,hygiene_bio,KAM-02,2026-08-27,oui,,point sur les volumes 2027
+CPT-009,Douce Nature,prospect,,,France,hygiene_bio,KAM-03,,oui,B,
+CPT-010,Avril,prospect,,,France,maquillage_bio,KAM-01,,oui,C,
+CPT-011,Laboratoires de Biarritz,prospect,,,France,solaire,KAM-02,,oui,C,
+CPT-012,Le Petit Olivier,client,,,France,hygiene,KAM-03,2026-11-03,oui,,brief gamme savons
+CPT-013,Puressentiel,prospect,,,France,aromatherapie,KAM-01,2026-04-15,oui,A,rendez-vous au salon in-cosmetics
+CPT-014,Energie Fruit,prospect,,,France,hygiene,KAM-02,,oui,C,
+CPT-015,La Rosée,client,,,France,soin_visage,KAM-03,2026-07-09,oui,,commande de réassort
+CPT-016,Ladrôme,prospect,,,France,aromatherapie,KAM-01,,oui,B,

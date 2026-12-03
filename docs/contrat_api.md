@@ -1,4 +1,4 @@
-# Contrat d'API — version 0.6.0
+# Contrat d'API — version 0.7.0
 
 Équipe 7 Yaourt · dépôt `data` · branche `develop` (et `main` après fusion).
 
@@ -20,8 +20,14 @@ Documentation vivante : `http://127.0.0.1:8000/docs`
 | `GET /comptes/{compte_id}` | Un compte, ses marques, les événements qui le touchent, les produits concernés | v0.4 |
 | `GET /evenements/{evenement_id}/textes` | Le « Compris : … » de l'IA et les phrases prévues sur cet événement | **v0.6** |
 | `GET /echanges?evenement_id=&type_texte=&entree=` | La réponse de l'IA à Corriger, Saisir un sujet, question de précision | **v0.6** |
+| `GET /discussion/disponible` | Le modèle de la discussion tourne-t-il ? | **v0.7** |
+| `POST /discussion` | Une question libre du commercial, réponse du LLM en direct, non relue (prototype, hors démo) | **v0.7** |
+| `POST /discussion/sujet` | « Saisir un sujet » en direct : les événements trouvés et le « Compris » de l'IA (prototype, hors démo) | **v0.7** |
+| `POST /assistant/preparer` | Le déroulé de l'appel d'un client (prototype, hors démo) | **v0.7** |
+| `POST /assistant/ajuster` | Ré-écrire une phrase : plus court, plus direct, plus doux, libre (prototype) | **v0.7** |
+| `POST /assistant/compte-rendu` | Après l'appel : notes → compte rendu et prochaine action (prototype) | **v0.7** |
 
-Erreurs : `404` si l'événement ou le compte n'existe pas, `503` si les données ne sont pas calculées.
+Erreurs : `404` si l'événement ou le compte n'existe pas, `503` si les données ne sont pas calculées (ou, pour `/discussion`, si aucun modèle ne tourne).
 
 ## GET /evenements/{evenement_id}/appels
 
@@ -141,6 +147,48 @@ La réponse à une phrase du commercial. Paramètres : `evenement_id`, `type_tex
 
 Une phrase non prévue renvoie `404` avec `phrases_prevues`. Rien n'est généré pendant la démo.
 Un texte dont les chiffres ne sont plus ceux du jour (une règle a changé depuis la relecture) n'est pas servi.
+
+## POST /discussion (v0.7, prototype)
+
+Pas utilisée par la démo. Corps :
+
+```json
+{"evenement_id": "EVT-003", "compte_id": "CPT-001", "question": "Pourquoi Florame est en tête ?",
+ "historique": [{"question": "…", "reponse": "…"}]}
+```
+
+`compte_id` vide : on parle de l'événement pour tous les clients. `historique` : 3 échanges au plus. `question` : 300 caractères au plus.
+
+Réponse : `reponse`, `statut` (`non_relue`, ou `refusee` si les contrôles ont refusé la réponse du modèle),
+`faits_utilises` (les lignes de faits citées), `source_nom`, `source_url`, `modele`, `avertissement`, et `motif` (pour l'équipe, pas pour l'écran).
+Quand le modèle n'a pas la réponse ou qu'elle est refusée, `reponse` vaut « Je n'ai pas cette information dans nos données. »
+
+Côté application : afficher `avertissement` (badge « non relue ») et la source sous chaque réponse ;
+appeler `GET /discussion/disponible` (`disponible`, `modele`, `detail`) pour afficher ou cacher le champ. Sans Ollama, `POST /discussion` répond `503`.
+
+## POST /discussion/sujet (v0.7, prototype)
+
+Corps : `{"texte": "La récolte de rose de Damas en Bulgarie a été divisée par deux en 2025."}` (300 caractères au plus).
+
+Réponse : `statut` (`trouve` ou `inconnu`), `reponse` (« Compris : … »), `evenements` (le plus précis d'abord : `evenement_id`, `titre`,
+`nb_produits`, `nb_clients`, `source_nom`, `source_url`), `modele`, `motif`, `avertissement`.
+
+Côté application : afficher `reponse`, puis un bouton par événement ; au clic, la discussion continue avec `POST /discussion`
+sur cet `evenement_id`. `inconnu` : afficher `reponse` (« pas encore dans nos données »), sans bouton.
+Le code choisit les événements ; le modèle n'écrit que la phrase. Si sa phrase ne passe pas les contrôles, le code l'écrit lui-même.
+
+## Assistant d'appel : POST /assistant/* (v0.7, prototype)
+
+Corps commun : `{"evenement_id": "EVT-003", "compte_id": "CPT-001"}`.
+
+- `/assistant/preparer` → `etapes` : liste de `{etape, texte, origine}` (Accroche, Le fait, La question, Si le client hésite (1 et 2), Prochaine étape).
+- `/assistant/ajuster` + `texte`, `consigne` (`plus_court`, `plus_direct`, `plus_doux`, `libre`) et `precision` (avec `libre`)
+  → `texte` (nouvelle phrase, ou l'origine si refusée), `statut` (`non_relue` / `refusee`), `motif`.
+- `/assistant/compte-rendu` + `notes` → `compte_rendu`, `prochaine_action`, `origine`, `ecrit_dans_crm` (toujours faux).
+
+`origine` vaut `relu` (écrit avant et relu), `ia_non_relue` (écrit en direct) ou `code` (la phrase de l'IA a été refusée par les contrôles).
+Côté application : afficher un badge « non relue » sur ce qui est `ia_non_relue`, et un bouton Copier sur chaque texte.
+Erreurs : `404` compte absent de la liste d'appels, `422` consigne libre sans précision, `503` aucun modèle.
 
 ## Vocabulaire
 

@@ -9,8 +9,8 @@ On écrit « exposition probable », jamais « non conforme ».
 ## Lancer
 
 Prérequis : Python 3.12 (3.13 fonctionne aussi), et pour régénérer les textes de l'IA seulement,
-[Ollama](https://ollama.com) avec `qwen2.5:7b` (et `llama3.2:3b` en secours). L'API et la pipeline n'en ont pas besoin.
-Aucun secret n'est nécessaire : `.env.example` liste la seule variable, facultative.
+[Ollama](https://ollama.com) avec `qwen2.5:7b` (et `llama3.2:3b` en secours). L'API et la pipeline n'en ont pas besoin (sauf la discussion en direct, hors démo).
+Aucun secret n'est nécessaire : `.env.example` liste les variables, toutes facultatives.
 
 ```bash
 python -m venv .venv
@@ -87,11 +87,12 @@ Les colonnes attendues sont décrites dans ce README et dans `docs/contrat_api.m
 
 ## Documentation
 
-`docs/contrat_api.md` : les routes, les champs et ce qu'ils veulent dire côté application (v0.6.0).
+`docs/contrat_api.md` : les routes, les champs et ce qu'ils veulent dire côté application (v0.7.0).
+`docs/assistant_pour_app.md` : brancher la discussion et l'assistant d'appel dans l'app, bouton par bouton.
 `docs/adr/` : les décisions d'architecture (textes de l'IA pré-calculés et relus).
 `docs/benchmark_llm.pdf` : la comparaison des modèles locaux (la version qui fait foi est à la racine du fork `example-rag`).
 
-## API (v0.6.0)
+## API (v0.7.0)
 
 `/health`, `/marques`, `/exposition?marque=` (inchangées), `/evenements`, `/evenements/{evenement_id}/appels`,
 `/comptes/{compte_id}`. On ajoute, on ne renomme ni ne retire rien : l'application génère son client à partir de `/openapi.json`.
@@ -107,6 +108,12 @@ Ajouts de la v0.6.0 :
 - `/echanges?evenement_id=&type_texte=&entree=` : la réponse à une phrase prévue (`correction`, `evenement`,
   `question_precision`). Majuscules, espaces et point final ne comptent pas. Une phrase non prévue renvoie 404
   avec la liste des phrases prévues. Rien n'est généré pendant la démo : tout est écrit à l'avance et relu.
+
+Ajouts de la v0.7.0 (prototype, hors démo) :
+- `POST /discussion` : une question libre sur un client ou un événement, réponse du LLM en direct (voir plus bas) ;
+- `GET /discussion/disponible` : le modèle tourne-t-il ? Sans Ollama (Docker seul), `POST /discussion` répond 503.
+- `POST /discussion/sujet` : « Saisir un sujet » en direct ; le code trouve les événements qui le couvrent, l'IA écrit le « Compris ».
+- `POST /assistant/preparer`, `/assistant/ajuster`, `/assistant/compte-rendu` : l'assistant d'appel sur la fiche client (voir plus bas).
 
 ## Textes du LLM local
 
@@ -130,6 +137,47 @@ Un texte refusé n'est pas enregistré : le gabarit reste.
 Ce script n'est pas dans `pipeline.py` : le LLM tourne en local, par lot, quand on le décide.
 Après génération, chaque ligne est à `a_relire`. Une personne met `valide` ou `rejete` et ses initiales
 dans `relu_par`. Une ligne déjà décidée n'est jamais réécrite.
+
+## Discussion en direct (prototype, hors démo)
+
+Le commercial pose une question libre ; le code construit les faits à partir du médaillon (gold + mart),
+le LLM répond seulement avec eux, les mêmes contrôles filtrent la réponse. Rien n'est relu : chaque réponse est marquée « non relue ».
+Si le modèle n'a pas la réponse, ou si sa réponse ne passe pas les contrôles : « Je n'ai pas cette information dans nos données. »
+
+```bash
+python src/discuter.py --evenement EVT-003 --compte CPT-001   # un client sur un événement
+python src/discuter.py --evenement EVT-003                     # l'événement : quels clients appeler…
+python src/discuter.py --evenement EVT-003 --details           # montre le motif quand une réponse est refusée
+python src/discuter.py --sujet "La récolte de rose de Damas en Bulgarie a été divisée par deux en 2025."
+
+# la même chose par l'API, avec l'API en Docker et Ollama sur le Mac
+docker run --rm -p 8000:8000 -e OLLAMA_URL=http://host.docker.internal:11434 data-api
+```
+
+Contrôles en plus de ceux des textes : une obligation n'est acceptée que si elle est dans la source,
+une réponse de moins de 6 mots est refusée (il faut la justifier). Chaque échange est noté dans `data/journal/discussions.csv`
+(jamais versionné) pour revoir ce qui est refusé. Ne pas y taper de données personnelles.
+
+Saisir un sujet : le code cherche les événements dont un ingrédient (ou un mot du titre) est dans le sujet tapé ; un événement précis (lavande, rose) passe avant l'événement large (allergènes). S'il y en a plusieurs, l'IA demande lequel. Un sujet absent de nos données (« vanille ») n'est pas inventé : il faut d'abord une règle vérifiée.
+
+Limite connue : un chiffre est accepté s'il existe dans les faits, pas forcément au bon endroit.
+La démo n'utilise pas cette discussion : elle n'affiche que des textes écrits à l'avance et relus.
+
+## Assistant d'appel (prototype, hors démo)
+
+La fiche client devient l'endroit où le commercial prépare son appel. L'IA n'intervient que pour rédiger ;
+les chiffres, la détection et le classement restent au code.
+
+```bash
+python src/assistant.py preparer EVT-003 CPT-001                         # le déroulé : accroche, fait, question, relances, prochaine étape
+python src/assistant.py ajuster EVT-003 CPT-001 --consigne plus_direct    # ou plus_court, plus_doux, libre --precision "…"
+python src/assistant.py compte-rendu EVT-003 CPT-001 --notes "ok lavande FR, veut une propale"
+```
+
+- Préparer : le fait, la question et les relances déjà relus sont repris tels quels ; l'IA écrit seulement l'accroche et la prochaine étape.
+- Ajuster : les chiffres doivent rester, la source est remise telle quelle à la fin ; sinon on rend la phrase d'origine.
+- Compte rendu : seulement ce que disent les notes, pas de date inventée ; rien n'est écrit dans le CRM.
+- Chaque texte porte son origine : `relu`, `ia_non_relue`, ou `code` quand la phrase de l'IA a été refusée.
 
 ## Automatisation
 
